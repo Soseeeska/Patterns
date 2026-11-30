@@ -7,7 +7,7 @@ import java.util.List;
 /**
  * Голые уровни, которые переживают single prints.
  *
- * Правило: уровень (VAH/VAL/VPOC/tVAH/tVAL/tPOC) завершённой сессии тянется
+ * Правило: уровень (tVAH/tVAL/tPOC) завершённой сессии тянется
  * вправо, пока в одной из следующих сессий его строку не накроют минимум
  * {@code minPrints} TPO-периодов (по умолчанию 2). Сессия, в которой строка
  * уровня получила меньше принтов (один single print), уровень не гасит:
@@ -25,12 +25,6 @@ public final class LevelEngine {
       add(out, types, LevelType.TPOC, va[0], s, from);
       add(out, types, LevelType.TVAL, va[1], s, from);
       add(out, types, LevelType.TVAH, va[2], s, from);
-    }
-    if (!s.volume.isEmpty() && s.volume.total() > 0) {
-      int[] va = s.volume.valueArea(vaPct);
-      add(out, types, LevelType.VPOC, va[0], s, from);
-      add(out, types, LevelType.VAL, va[1], s, from);
-      add(out, types, LevelType.VAH, va[2], s, from);
     }
     return out;
   }

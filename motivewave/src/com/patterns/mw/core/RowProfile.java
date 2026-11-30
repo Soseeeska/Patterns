@@ -3,7 +3,7 @@ package com.patterns.mw.core;
 import java.util.Arrays;
 
 /**
- * Профиль по строкам цены: счёт (TPO или объём) на каждую строку.
+ * Профиль по строкам цены: TPO-счёт на каждую строку.
  * Строка — целое число: floorDiv(цена в тиках, тиков в строке).
  * Без зависимостей от MotiveWave SDK.
  */
@@ -31,12 +31,6 @@ public final class RowProfile {
     if (toRow < fromRow) { int t = fromRow; fromRow = toRow; toRow = t; }
     ensure(fromRow, toRow);
     for (int r = fromRow; r <= toRow; r++) counts[r - low] += value;
-  }
-
-  /** Равномерно распределяет total по строкам [fromRow, toRow]. */
-  public void spread(int fromRow, int toRow, double total) {
-    if (toRow < fromRow) { int t = fromRow; fromRow = toRow; toRow = t; }
-    add(fromRow, toRow, total / (toRow - fromRow + 1));
   }
 
   private void ensure(int fromRow, int toRow) {

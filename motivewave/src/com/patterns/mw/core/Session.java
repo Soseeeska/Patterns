@@ -6,7 +6,7 @@ import java.util.List;
 
 /**
  * Одна торговая сессия: TPO-периоды (по одному «принту» на каждую строку
- * от low до high периода) и объёмный профиль.
+ * от low до high периода).
  */
 public final class Session {
   /** TPO-период: время и диапазон в строках. */
@@ -17,8 +17,6 @@ public final class Session {
   public final long start;   // начало сессии, мс
   public final long end;     // конец сессии по расписанию, мс
   public final RowProfile tpo = new RowProfile();
-  /** Объёмный профиль; можно подменить готовым (например, из кэша тиков). */
-  public RowProfile volume = new RowProfile();
   private final List<Period> periods = new ArrayList<>();
   private boolean sorted = true;
 

@@ -6,5 +6,4 @@ public interface Instrument {
   double round(double price);
   long getStartOfDay(long time, boolean rth);
   long getEndOfDay(long time, boolean rth);
-  void forEachTick(long start, long end, boolean loadTicks, TickOperation op);
 }

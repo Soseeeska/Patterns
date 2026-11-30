@@ -8,7 +8,6 @@ import com.motivewave.platform.sdk.study.StudyHeader;
 import com.patterns.mw.core.LevelEngine;
 import com.patterns.mw.core.LevelType;
 import com.patterns.mw.core.NakedLevel;
-import com.patterns.mw.core.RowProfile;
 import com.patterns.mw.core.Session;
 
 import java.awt.Color;
@@ -18,13 +17,12 @@ import java.util.ArrayList;
 import java.util.Date;
 import java.util.EnumMap;
 import java.util.EnumSet;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 
 /**
- * Голые VAH / VAL / VPOC и tVAH / tVAL / tPOC, которые переживают single prints.
+ * Голые tVAH / tVAL / tPOC (по TPO-профилю), которые переживают single prints.
  *
  * Уровень завершённой сессии тянется вправо тонкой полупрозрачной линией,
  * пока в какой-то следующей сессии его цену не накроют минимум 2 TPO-периода
@@ -36,18 +34,15 @@ import java.util.TreeMap;
 @StudyHeader(
     namespace = "com.patterns",
     id = "SP_NAKED_LEVELS",
-    name = "Naked VA/POC через single prints",
+    name = "Naked tVA/tPOC через single prints",
     label = "SP Naked Levels",
-    desc = "Голые VAH/VAL/VPOC и tVAH/tVAL/tPOC; линия живёт, пока уровень не перекроют 2 TPO-принта в одной сессии",
+    desc = "Голые tVAH/tVAL/tPOC; линия живёт, пока уровень не перекроют 2 TPO-принта в одной сессии",
     menu = "Patterns",
     overlay = true,
-    requiresVolume = true,
     requiresBarUpdates = true)
 public class SinglePrintLevels extends Study {
   // --- ключи настроек ---
   static final String TPO_BARSIZE = "tpoBarSize";
-  static final String VOL_BARSIZE = "volBarSize";
-  static final String USE_TICKS = "useTicks";
   static final String RTH_ONLY = "rthOnly";
   static final String ROW_TICKS = "rowTicks";
   static final String VA_PCT = "vaPct";
@@ -65,9 +60,6 @@ public class SinglePrintLevels extends Study {
   private static final Font LABEL_FONT = new Font("SansSerif", Font.PLAIN, 10);
   private static final long UPDATE_THROTTLE_MS = 1000;
 
-  /** Объёмные профили завершённых сессий по тикам (дорого считать — кэш). */
-  private final Map<Long, RowProfile> tickVolumeCache = new HashMap<>();
-  private String tickCacheKey = "";
   private long lastCalcWallTime;
 
   @Override
@@ -75,10 +67,8 @@ public class SinglePrintLevels extends Study {
     var sd = createSD();
 
     var tab = sd.addTab("Расчёт");
-    var prof = tab.addGroup("Профили");
+    var prof = tab.addGroup("TPO-профиль");
     prof.addRow(new BarSizeDescriptor(TPO_BARSIZE, "TPO-период", BarSize.getBarSize(30)));
-    prof.addRow(new BarSizeDescriptor(VOL_BARSIZE, "Бары для объёмного профиля", BarSize.getBarSize(1)));
-    prof.addRow(new BooleanDescriptor(USE_TICKS, "Объём из тиков (точнее, медленнее)", false));
     prof.addRow(new BooleanDescriptor(RTH_ONLY, "Только RTH-сессии", true));
     prof.addRow(new IntegerDescriptor(ROW_TICKS, "Строка профиля, тиков", 1, 1, 1000, 1));
     prof.addRow(new IntegerDescriptor(VA_PCT, "Value Area, %", 70, 1, 100, 1));
@@ -93,29 +83,15 @@ public class SinglePrintLevels extends Study {
     opts.addRow(new BooleanDescriptor(EXTEND_RIGHT, "Голые уровни — до правого края", true));
     opts.addRow(new BooleanDescriptor(LABELS, "Подписи", false));
 
-    var vol = view.addGroup("Объём");
-    vol.addRow(path(LevelType.VAH, "VAH", new Color(30, 144, 255, 110), null));
-    vol.addRow(path(LevelType.VPOC, "VPOC", new Color(255, 70, 70, 130), null));
-    vol.addRow(path(LevelType.VAL, "VAL", new Color(30, 144, 255, 110), null));
-
-    var tpo = view.addGroup("Время (TPO)");
-    float[] dash = {4f, 4f};
-    tpo.addRow(path(LevelType.TVAH, "tVAH", new Color(0, 190, 120, 110), dash));
-    tpo.addRow(path(LevelType.TPOC, "tPOC", new Color(255, 165, 0, 130), dash));
-    tpo.addRow(path(LevelType.TVAL, "tVAL", new Color(0, 190, 120, 110), dash));
+    var lines = view.addGroup("Уровни");
+    lines.addRow(path(LevelType.TVAH, "tVAH", new Color(30, 144, 255, 110)));
+    lines.addRow(path(LevelType.TPOC, "tPOC", new Color(255, 140, 0, 130)));
+    lines.addRow(path(LevelType.TVAL, "tVAL", new Color(30, 144, 255, 110)));
   }
 
-  private static PathDescriptor path(LevelType t, String label, Color color, float[] dash) {
+  private static PathDescriptor path(LevelType t, String label, Color color) {
     // supportsDisable = true: у каждой линии есть свой чекбокс включения
-    return new PathDescriptor(PATH_KEY.get(t), label, color, 1.0f, dash, true, false, false);
-  }
-
-  @Override
-  public void clearState() {
-    super.clearState();
-    synchronized (this) {
-      tickVolumeCache.clear();
-    }
+    return new PathDescriptor(PATH_KEY.get(t), label, color, 1.0f, null, true, false, false);
   }
 
   @Override
@@ -147,7 +123,6 @@ public class SinglePrintLevels extends Study {
     double tick = instr.getTickSize();
     int rowTicks = Math.max(1, st.getInteger(ROW_TICKS));
     boolean rth = st.getBoolean(RTH_ONLY, true);
-    boolean useTicks = st.getBoolean(USE_TICKS, false);
     int maxSessions = Math.max(2, st.getInteger(SESSIONS));
     int minPrints = Math.max(1, st.getInteger(MIN_PRINTS));
     double vaPct = st.getInteger(VA_PCT) / 100.0;
@@ -191,16 +166,10 @@ public class SinglePrintLevels extends Study {
     boolean[] complete = new boolean[list.size()];
     for (int i = 0; i < list.size(); i++) complete[i] = nowTime >= list.get(i).end;
 
-    // 2. Объёмные профили (нужны только завершённым сессиям — уровни дают только они).
-    if (types.contains(LevelType.VAH) || types.contains(LevelType.VAL) || types.contains(LevelType.VPOC)) {
-      if (useTicks) fillVolumeFromTicks(instr, list, complete, rth, tick, rowTicks);
-      else fillVolumeFromBars(ctx.getDataSeries(st.getBarSize(VOL_BARSIZE)), sessions, tick, rowTicks);
-    }
-
-    // 3. Уровни и их перекрытие.
+    // 2. Уровни и их перекрытие.
     List<NakedLevel> levels = LevelEngine.run(list, complete, vaPct, minPrints, types);
 
-    // 4. Отрисовка.
+    // 3. Отрисовка.
     boolean showCovered = st.getBoolean(SHOW_COVERED, true);
     boolean extendRight = st.getBoolean(EXTEND_RIGHT, true);
     boolean labels = st.getBoolean(LABELS, false);
@@ -225,54 +194,6 @@ public class SinglePrintLevels extends Study {
       addFigure(line);
     }
     endFigureUpdate();
-  }
-
-  /** Объём каждого бара равномерно раскладывается по строкам от low до high. */
-  private static void fillVolumeFromBars(DataSeries vs, TreeMap<Long, Session> sessions,
-                                         double tick, int rowTicks) {
-    if (vs == null || vs.size() == 0) return;
-    long oldest = sessions.firstKey();
-    for (int i = vs.size() - 1; i >= 0; i--) {
-      long t = vs.getStartTime(i);
-      if (t < oldest) break;
-      var e = sessions.floorEntry(t);               // сессия, начавшаяся не позже бара
-      Session s = e == null ? null : e.getValue();
-      if (s == null || t >= s.end) continue;        // бар вне сессий окна (например, ETH при RTH)
-      double hi = vs.getHigh(i), lo = vs.getLow(i);
-      double v = vs.getVolume(i);
-      if (!valid(hi) || !valid(lo) || !(v > 0)) continue;
-      s.volume.spread(row(lo, tick, rowTicks), row(hi, tick, rowTicks), v);
-    }
-  }
-
-  /** Объём по тикам; профили завершённых сессий кэшируются. */
-  private void fillVolumeFromTicks(Instrument instr, List<Session> list, boolean[] complete,
-                                   boolean rth, double tick, int rowTicks) {
-    String key = rth + "|" + rowTicks;   // смена инструмента/таймфрейма вызывает clearState()
-    if (!key.equals(tickCacheKey)) {
-      tickVolumeCache.clear();
-      tickCacheKey = key;
-    }
-    for (int i = 0; i < list.size(); i++) {
-      if (!complete[i]) continue;                   // текущая сессия уровней не даёт
-      Session s = list.get(i);
-      RowProfile cached = tickVolumeCache.get(s.start);
-      if (cached == null) {
-        RowProfile vp = new RowProfile();
-        try {
-          // третий аргумент — подгружать тики, если их нет в кэше MotiveWave
-          instr.forEachTick(s.start, s.end, true, tk -> {
-            int r = row(tk.getPrice(), tick, rowTicks);
-            vp.add(r, r, tk.getVolume());
-          });
-        } catch (Exception e) {
-          // нет тиковой истории — уровни по объёму этой сессии не строятся
-        }
-        cached = vp;
-        if (!vp.isEmpty()) tickVolumeCache.put(s.start, vp);
-      }
-      s.volume = cached;
-    }
   }
 
   private static int row(double price, double tick, int rowTicks) {

@@ -14,8 +14,7 @@ import matplotlib.pyplot as plt
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parent
-COLORS = {"VAH": "#1e90ff", "VAL": "#1e90ff", "VPOC": "#ff4646",
-          "tVAH": "#00be78", "tVAL": "#00be78", "tPOC": "#ffa500"}
+COLORS = {"tVAH": "#1e90ff", "tVAL": "#1e90ff", "tPOC": "#ff8c00"}
 
 
 def main(n_sessions: int = 20) -> None:
@@ -52,8 +51,7 @@ def main(n_sessions: int = 20) -> None:
         x1 = n if pd.isna(r.covered_at) else end_x.get(r.covered_at)
         if x1 is None or x1 <= 0:
             continue
-        dash = (0, (4, 3)) if r.type.startswith("t") else "-"
-        ax.hlines(r.price, x0, x1, color=COLORS[r.type], lw=1.0, alpha=0.55, linestyles=dash)
+        ax.hlines(r.price, x0, x1, color=COLORS[r.type], lw=1.0, alpha=0.55)
         if pd.isna(r.covered_at):
             sp = f" sp{r.sp_passes}" if r.sp_passes else ""
             ax.text(n + 0.3, r.price, f"{r.type} {r.session[6:]}.{r.session[4:6]}{sp}",
@@ -61,8 +59,8 @@ def main(n_sessions: int = 20) -> None:
     ax.set_xlim(0, n + 9)
     ax.set_ylim(lo - 5, hi + 5)
     ax.set_xticks([])
-    ax.set_title("ES 30m RTH: голые VA/POC, переживающие single prints "
-                 "(сплошные — объём, пунктир — TPO; линия кончается на 2-м принте в одной сессии)",
+    ax.set_title("ES 30m RTH: голые tVAH / tVAL / tPOC, переживающие single prints "
+                 "(линия кончается на 2-м принте в одной сессии)",
                  fontsize=10)
     ax.grid(axis="y", lw=0.3, alpha=0.4)
     out = ROOT / "build/es_replay/check.png"

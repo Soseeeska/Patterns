@@ -25,7 +25,6 @@ import java.util.Map;
  * Аргументы: csv tick outDir [sessions]
  * Пишет outDir/profiles.csv (tPOC/tVAL/tVAH по дням — для сверки с Python)
  * и outDir/levels.csv (все уровни последних sessions сессий и где их перекрыли).
- * Объёмный профиль тут приближённый: объём 30m-бара размазан по его диапазону.
  */
 public final class EsReplay {
   static final ZoneId TZ = ZoneId.of("Europe/Berlin");
@@ -45,11 +44,10 @@ public final class EsReplay {
       if (f.length < 6) continue;
       String date = f[0].substring(0, 8);
       long t = LocalDateTime.parse(f[0], IN).atZone(TZ).toInstant().toEpochMilli();
-      double hi = Double.parseDouble(f[2]), lo = Double.parseDouble(f[3]), vol = Double.parseDouble(f[5]);
+      double hi = Double.parseDouble(f[2]), lo = Double.parseDouble(f[3]);
       Session s = byDate.computeIfAbsent(date, d -> new Session(t, t + 24L * 3600_000));
       int lr = (int) Math.round(lo / tick), hr = (int) Math.round(hi / tick);
       s.addTpoPeriod(t, t + 30 * 60_000, lr, hr);
-      if (vol > 0) s.volume.spread(lr, hr, vol);
     }
     List<String> dates = new ArrayList<>(byDate.keySet());
     List<Session> sessions = new ArrayList<>(byDate.values());
