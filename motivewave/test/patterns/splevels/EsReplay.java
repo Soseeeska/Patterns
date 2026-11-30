@@ -18,7 +18,7 @@ import java.util.Map;
 /**
  * Прогон ядра на 30m-барах ES из data/ (без MotiveWave).
  *
- * Аргументы: csv tick outDir [sessions]. Профиль — по квадратам TPO 4 тика (как индикатор), цены уровней — середины квадратов.
+ * Аргументы: csv tick outDir [sessions]. Профиль — по квадратам TPO 4 тика (как индикатор), цены уровней — края квадратов (как в индикаторе).
  * Пишет outDir/profiles.csv (tPOC/tVAL/tVAH по дням — для сверки с Python)
  * и outDir/levels.csv (все уровни последних sessions сессий и где их перекрыли).
  */
@@ -53,7 +53,7 @@ public final class EsReplay {
       w.println("date,tpoc,tval,tvah");
       for (int i = 0; i < sessions.size(); i++) {
         int[] va = sessions.get(i).tpo.valueArea(0.68);
-        w.printf("%s,%s,%s,%s%n", dates.get(i), grid.center(va[0]), grid.center(va[1]), grid.center(va[2]));
+        w.printf("%s,%s,%s,%s%n", dates.get(i), grid.price(LevelType.TPOC, va[0]), grid.price(LevelType.TVAL, va[1]), grid.price(LevelType.TVAH, va[2]));
       }
     }
 
@@ -69,7 +69,7 @@ public final class EsReplay {
     try (PrintWriter w = new PrintWriter(out.resolve("levels.csv").toFile())) {
       w.println("session,type,price,draw_from,covered_at,covered_session,sp_passes");
       for (NakedLevel l : levels) {
-        w.printf("%s,%s,%s,%s,%s,%s,%d%n", dateOf.get(l.sessionStart), l.type.label, grid.center(l.row),
+        w.printf("%s,%s,%s,%s,%s,%s,%d%n", dateOf.get(l.sessionStart), l.type.label, grid.price(l.type, l.row),
             fmt(l.drawFrom), l.isNaked() ? "" : fmt(l.coveredAt),
             l.isNaked() ? "" : dateOf.get(l.coveredInSession), l.singlePrintPasses);
         if (l.isNaked()) naked++;

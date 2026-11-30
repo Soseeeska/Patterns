@@ -7,7 +7,7 @@
 - `SPEC.md` — журнал исследования: определения, все проверки и их цифры, в порядке, в котором они делались.
 - `docs/SUMMARY.md`, `docs/patterns_report_ES.md` — сводка и отчёт параллельной ветки работы (этап 7 по заметкам, композиты, место открытия).
 - `config.yaml` — все пороги; код читает числа только оттуда.
-- `motivewave/` — индикатор MotiveWave «SP Naked Levels»: голые tVAH/tVAL/tPOC, которые переживают single prints; готовый jar — `motivewave/dist/SpLevels-1.4.jar` (см. `motivewave/README.md`).
+- `motivewave/` — индикатор MotiveWave «SP Naked Levels»: голые tVAH/tVAL/tPOC, которые переживают single prints; готовый jar — `motivewave/dist/SpLevels-1.5.jar` (см. `motivewave/README.md`).
 
 ## Данные
 

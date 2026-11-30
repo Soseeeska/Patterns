@@ -40,12 +40,12 @@ import java.util.TreeMap;
  *
  * Обёртка SDK: настройки и линии. Расчёт — LevelEngine (без SDK). Вызовы SDK — только те, что есть в sdk-stubs/
  * (их сигнатуры сняты с класса, собранного настоящим SDK, — те же, что у TPO Zones). В jar классы лежат в пакете
- * версии (build.sh: patterns.splevels → patterns.splevels.v1_4), версия и сборка — в строке info индикатора.
+ * версии (build.sh: patterns.splevels → patterns.splevels.v1_5), версия и сборка — в строке info индикатора.
  */
 @StudyHeader(
     namespace = "com.patterns",
-    id = "SP_NAKED_LEVELS_1_4",
-    name = "SP Naked Levels 1.4",
+    id = "SP_NAKED_LEVELS_1_5",
+    name = "SP Naked Levels 1.5",
     label = "SP Naked Levels",
     desc = "Голые tVAH / tVAL / tPOC RTH-сессий: линия живёт, пока уровень не накроют 2 TPO-принта в одной сессии; single print не гасит",
     menu = "Patterns",
@@ -55,7 +55,7 @@ import java.util.TreeMap;
     supportsBarUpdates = false)
 public class SpLevelsStudy extends Study {
   /** Версия и сборка: build.sh подставляет в BUILD дату и коммит; в исходниках — "dev". */
-  static final String VERSION = "1.4";
+  static final String VERSION = "1.5";
   static final String BUILD = "dev";
 
   // ---- сессии: только RTH ES, 08:30–15:00 CT
@@ -168,7 +168,7 @@ public class SpLevelsStudy extends Study {
       for (int i = 0; i < list.size(); i++) complete[i] = dates.get(i).isBefore(today);
 
       List<NakedLevel> levels = LevelEngine.run(list, complete, vaPct, minPrints, types);
-      int naked = draw(levels, grid, lastBar + 30 * 60_000L + EXTEND_MS);
+      int naked = draw(levels, grid, tick, lastBar + 30 * 60_000L + EXTEND_MS);
       computedKey = key(s);
       info("SP Naked Levels " + VERSION + " (сборка " + BUILD + "): RTH-сессий " + list.size()
           + ", уровней " + levels.size() + ", голых " + naked);
@@ -210,7 +210,7 @@ public class SpLevelsStudy extends Study {
   }
 
   // ------------------------------------------------------------------ отрисовка
-  private int draw(List<NakedLevel> levels, Grid grid, long rightEnd) {
+  private int draw(List<NakedLevel> levels, Grid grid, double tick, long rightEnd) {
     Settings st = getSettings();
     int opacity = st.getInteger(OPACITY, 45);
     int width = st.getInteger(WIDTH, 1);
@@ -226,22 +226,23 @@ public class SpLevelsStudy extends Study {
     for (NakedLevel l : levels) {
       if (l.isNaked()) naked++;
       else if (!showCovered) continue;
-      double price = grid.center(l.row);   // линия — через середину квадрата уровня
+      double price = Math.round(grid.price(l.type, l.row) / tick) * tick;   // край квадрата, у ES ровно .00
       long t1 = l.isNaked() ? rightEnd : l.coveredAt;
       Line ln = new Line(l.drawFrom, price, t1, price);
       ln.setColor(color.get(l.type));
       ln.setStroke(stroke);
-      ln.setPopupMessage(tip(l, grid));
+      ln.setPopupMessage(tip(l, grid, price));
       figs.add(ln);
     }
     addFigures(figs);
     return naked;
   }
 
-  private static String tip(NakedLevel l, Grid grid) {
+  private static String tip(NakedLevel l, Grid grid, double price) {
     StringBuilder b = new StringBuilder()
         .append(l.type.label).append(' ').append(D.format(Instant.ofEpochMilli(l.sessionStart).atZone(TZ)))
-        .append(": квадрат ").append(String.format("%.2f", grid.bottom(l.row)))
+        .append(": ").append(String.format("%.2f", price))
+        .append(", квадрат ").append(String.format("%.2f", grid.bottom(l.row)))
         .append(" (").append(l.prints).append(" TPO)");
     if (l.singlePrintPasses > 0) b.append(", пережил single print: ").append(l.singlePrintPasses);
     if (l.isNaked()) b.append(", голый");

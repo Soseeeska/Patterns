@@ -18,8 +18,15 @@ public final class Grid {
     return Math.max(lowRow(low), (int) Math.floor(high / size + EPS));
   }
 
-  /** Середина квадрата — там рисуется линия уровня. */
-  public double center(int row) { return (row + 0.5) * size; }
+  /**
+   * Цена линии уровня — всегда край квадрата (у ES ровно .00), как края принтов в профиле MotiveWave:
+   * tVAH — верхний край квадрата VAH (верх value area), tVAL — нижний край квадрата VAL (низ value area),
+   * tPOC — нижний край квадрата POC (цена строки).
+   */
+  public double price(LevelType t, int row) {
+    return t == LevelType.TVAH ? bottom(row + 1) : bottom(row);
+  }
 
+  /** Нижний край квадрата (цена строки). */
   public double bottom(int row) { return row * size; }
 }
