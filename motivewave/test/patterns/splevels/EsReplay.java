@@ -18,7 +18,7 @@ import java.util.Map;
 /**
  * Прогон ядра на 30m-барах ES из data/ (без MotiveWave).
  *
- * Аргументы: csv tick outDir [sessions]
+ * Аргументы: csv tick outDir [sessions]. Профиль — по квадратам TPO 4 тика (как индикатор), цены уровней — середины квадратов.
  * Пишет outDir/profiles.csv (tPOC/tVAL/tVAH по дням — для сверки с Python)
  * и outDir/levels.csv (все уровни последних sessions сессий и где их перекрыли).
  */
@@ -30,6 +30,7 @@ public final class EsReplay {
   public static void main(String[] args) throws IOException {
     Path csv = Path.of(args[0]);
     double tick = Double.parseDouble(args[1]);
+    Grid grid = new Grid(4 * tick);
     Path out = Path.of(args[2]);
     int window = args.length > 3 ? Integer.parseInt(args[3]) : 60;
     Files.createDirectories(out);
@@ -42,7 +43,7 @@ public final class EsReplay {
       long t = LocalDateTime.parse(f[0], IN).atZone(TZ).toInstant().toEpochMilli();
       double hi = Double.parseDouble(f[2]), lo = Double.parseDouble(f[3]);
       Session s = byDate.computeIfAbsent(date, d -> new Session(t, t + 24L * 3600_000));
-      int lr = (int) Math.round(lo / tick), hr = (int) Math.round(hi / tick);
+      int lr = grid.lowRow(lo), hr = grid.highRow(hi, lo);
       s.addTpoPeriod(t, t + 30 * 60_000, lr, hr);
     }
     List<String> dates = new ArrayList<>(byDate.keySet());
@@ -52,7 +53,7 @@ public final class EsReplay {
       w.println("date,tpoc,tval,tvah");
       for (int i = 0; i < sessions.size(); i++) {
         int[] va = sessions.get(i).tpo.valueArea(0.70);
-        w.printf("%s,%s,%s,%s%n", dates.get(i), va[0] * tick, va[1] * tick, va[2] * tick);
+        w.printf("%s,%s,%s,%s%n", dates.get(i), grid.center(va[0]), grid.center(va[1]), grid.center(va[2]));
       }
     }
 
@@ -68,7 +69,7 @@ public final class EsReplay {
     try (PrintWriter w = new PrintWriter(out.resolve("levels.csv").toFile())) {
       w.println("session,type,price,draw_from,covered_at,covered_session,sp_passes");
       for (NakedLevel l : levels) {
-        w.printf("%s,%s,%s,%s,%s,%s,%d%n", dateOf.get(l.sessionStart), l.type.label, l.row * tick,
+        w.printf("%s,%s,%s,%s,%s,%s,%d%n", dateOf.get(l.sessionStart), l.type.label, grid.center(l.row),
             fmt(l.drawFrom), l.isNaked() ? "" : fmt(l.coveredAt),
             l.isNaked() ? "" : dateOf.get(l.coveredInSession), l.singlePrintPasses);
         if (l.isNaked()) naked++;

@@ -40,12 +40,12 @@ import java.util.TreeMap;
  *
  * Обёртка SDK: настройки и линии. Расчёт — LevelEngine (без SDK). Вызовы SDK — только те, что есть в sdk-stubs/
  * (их сигнатуры сняты с класса, собранного настоящим SDK, — те же, что у TPO Zones). В jar классы лежат в пакете
- * версии (build.sh: patterns.splevels → patterns.splevels.v1_1), версия и сборка — в строке info индикатора.
+ * версии (build.sh: patterns.splevels → patterns.splevels.v1_2), версия и сборка — в строке info индикатора.
  */
 @StudyHeader(
     namespace = "com.patterns",
-    id = "SP_NAKED_LEVELS_1_1",
-    name = "SP Naked Levels 1.1",
+    id = "SP_NAKED_LEVELS_1_2",
+    name = "SP Naked Levels 1.2",
     label = "SP Naked Levels",
     desc = "Голые tVAH / tVAL / tPOC RTH-сессий: линия живёт, пока уровень не накроют 2 TPO-принта в одной сессии; single print не гасит",
     menu = "Patterns",
@@ -55,12 +55,14 @@ import java.util.TreeMap;
     supportsBarUpdates = false)
 public class SpLevelsStudy extends Study {
   /** Версия и сборка: build.sh подставляет в BUILD дату и коммит; в исходниках — "dev". */
-  static final String VERSION = "1.1";
+  static final String VERSION = "1.2";
   static final String BUILD = "dev";
 
   // ---- сессии: только RTH ES, 08:30–15:00 CT
   static final ZoneId TZ = ZoneId.of("America/Chicago");
   static final int RTH_START_MIN = 8 * 60 + 30, RTH_END_MIN = 15 * 60, ETH_START_MIN = 17 * 60;
+  /** Квадрат TPO — как в профиле MotiveWave на графике (tickInterval 4: у ES квадрат 1 п.). */
+  static final int TICKS_PER_SQUARE = 4;
   /** Голые линии — вправо за последнюю свечу на столько. */
   static final long EXTEND_MS = 86_400_000L;
 
@@ -127,6 +129,7 @@ public class SpLevelsStudy extends Study {
       Settings st = getSettings();
       Instrument ins = ctx.getInstrument();
       double tick = ins != null && ins.getTickSize() > 0 ? ins.getTickSize() : 0.25;
+      Grid grid = new Grid(TICKS_PER_SQUARE * tick);
       int minPrints = st.getInteger(MIN_PRINTS, 2);
       int maxSessions = st.getInteger(SESSIONS, 30);
       double vaPct = st.getInteger(VA_PCT, 70) / 100.0;
@@ -151,7 +154,7 @@ public class SpLevelsStudy extends Study {
           ss = new Session(start, end);
           byDate.put(d, ss);
         }
-        ss.addTpoPeriod(t, t + 30 * 60_000L, row(l, tick), row(h, tick));
+        ss.addTpoPeriod(t, t + 30 * 60_000L, grid.lowRow(l), grid.highRow(h, l));
       }
       while (byDate.size() > maxSessions) byDate.pollFirstEntry();
       if (byDate.isEmpty()) return;
@@ -165,7 +168,7 @@ public class SpLevelsStudy extends Study {
       for (int i = 0; i < list.size(); i++) complete[i] = dates.get(i).isBefore(today);
 
       List<NakedLevel> levels = LevelEngine.run(list, complete, vaPct, minPrints, types);
-      int naked = draw(levels, tick, lastBar + 30 * 60_000L + EXTEND_MS);
+      int naked = draw(levels, grid, lastBar + 30 * 60_000L + EXTEND_MS);
       computedKey = key(s);
       info("SP Naked Levels " + VERSION + " (сборка " + BUILD + "): RTH-сессий " + list.size()
           + ", уровней " + levels.size() + ", голых " + naked);
@@ -207,7 +210,7 @@ public class SpLevelsStudy extends Study {
   }
 
   // ------------------------------------------------------------------ отрисовка
-  private int draw(List<NakedLevel> levels, double tick, long rightEnd) {
+  private int draw(List<NakedLevel> levels, Grid grid, long rightEnd) {
     Settings st = getSettings();
     int opacity = st.getInteger(OPACITY, 45);
     int width = st.getInteger(WIDTH, 1);
@@ -223,30 +226,26 @@ public class SpLevelsStudy extends Study {
     for (NakedLevel l : levels) {
       if (l.isNaked()) naked++;
       else if (!showCovered) continue;
-      double price = l.row * tick;
+      double price = grid.center(l.row);   // линия — через середину квадрата уровня
       long t1 = l.isNaked() ? rightEnd : l.coveredAt;
       Line ln = new Line(l.drawFrom, price, t1, price);
       ln.setColor(color.get(l.type));
       ln.setStroke(stroke);
-      ln.setPopupMessage(tip(l, price));
+      ln.setPopupMessage(tip(l, grid));
       figs.add(ln);
     }
     addFigures(figs);
     return naked;
   }
 
-  private static String tip(NakedLevel l, double price) {
+  private static String tip(NakedLevel l, Grid grid) {
     StringBuilder b = new StringBuilder()
         .append(l.type.label).append(' ').append(D.format(Instant.ofEpochMilli(l.sessionStart).atZone(TZ)))
-        .append(": ").append(String.format("%.2f", price));
+        .append(": квадрат ").append(String.format("%.2f–%.2f", grid.bottom(l.row), grid.bottom(l.row + 1)));
     if (l.singlePrintPasses > 0) b.append(", пережил single print: ").append(l.singlePrintPasses);
     if (l.isNaked()) b.append(", голый");
     else b.append(", перекрыт ").append(DT.format(Instant.ofEpochMilli(l.coveredAt).atZone(TZ)));
     return b.toString();
-  }
-
-  private static int row(double price, double tick) {
-    return (int) Math.round(price / tick);
   }
 
   private static Color alpha(Color c, int pct) {

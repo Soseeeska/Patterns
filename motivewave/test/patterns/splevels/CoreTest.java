@@ -12,6 +12,7 @@ public final class CoreTest {
   public static void main(String[] args) {
     valueAreaDalton();
     pocTieBreak();
+    gridSquares();
     singlePrintDoesNotCover();
     singlePrintsInSeveralSessionsDoNotCover();
     twoPrintsInOneSessionCover();
@@ -47,6 +48,16 @@ public final class CoreTest {
     p.add(17, 17, 1);
     p.add(17, 17, 1);
     check("POC single max", p.pocRow() == 17);
+  }
+
+  static void gridSquares() {
+    Grid g = new Grid(1.0);   // ES: 4 тика = квадрат 1 п.
+    check("grid low 7284.75 -> 7284", g.lowRow(7284.75) == 7284);
+    check("grid low 7285.00 -> 7285", g.lowRow(7285.00) == 7285);
+    check("grid high 7285.00 stays in 7284", g.highRow(7285.00, 7284.00) == 7284);
+    check("grid high 7285.25 -> 7285", g.highRow(7285.25, 7284.00) == 7285);
+    check("grid flat bar 7285.00", g.highRow(7285.00, 7285.00) == 7285);
+    check("grid center", g.center(7284) == 7284.5);
   }
 
   // --- правило перекрытия ---

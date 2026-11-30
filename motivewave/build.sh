@@ -4,11 +4,11 @@
 #   MW_SDK=/путь/к/mwave_sdk.jar ./build.sh   (с настоящим SDK; он скомпилирован под Java 24 — нужен javac 24+)
 #   ./build.sh --check                        (тесты ядра и прогон на data/ES_30m_RTH.csv)
 # sdk-stubs/ — заглушки SDK из TPO Zones: сигнатуры сняты с класса, собранного настоящим SDK. Индикатор вызывает только
-# их. В jar заглушки не попадают. Классы в jar лежат в пакете версии (patterns.splevels → patterns.splevels.v1_1), чтобы
+# их. В jar заглушки не попадают. Классы в jar лежат в пакете версии (patterns.splevels → patterns.splevels.v1_2), чтобы
 # jar разных версий не подменяли друг друга в MotiveWave. Байткод — Java 21.
 set -euo pipefail
 cd "$(dirname "$0")"
-VERSION=1.1
+VERSION=1.2
 PKG="patterns.splevels.v${VERSION//./_}"
 JAVAC="${JAVAC:-javac}"
 
