@@ -10,6 +10,8 @@ public final class NakedLevel {
   public long coveredAt = -1;
   /** Сессия, в которой уровень перекрыли; -1 — уровень голый. */
   public long coveredInSession = -1;
+  /** TPO в квадрате уровня в его сессии (для сверки с Row Totals профиля MotiveWave). */
+  public int prints;
   /** Сколько раз уровень прошли одиночным принтом и он выжил. */
   public int singlePrintPasses;
 

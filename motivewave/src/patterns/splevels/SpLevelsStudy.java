@@ -40,12 +40,12 @@ import java.util.TreeMap;
  *
  * Обёртка SDK: настройки и линии. Расчёт — LevelEngine (без SDK). Вызовы SDK — только те, что есть в sdk-stubs/
  * (их сигнатуры сняты с класса, собранного настоящим SDK, — те же, что у TPO Zones). В jar классы лежат в пакете
- * версии (build.sh: patterns.splevels → patterns.splevels.v1_3), версия и сборка — в строке info индикатора.
+ * версии (build.sh: patterns.splevels → patterns.splevels.v1_4), версия и сборка — в строке info индикатора.
  */
 @StudyHeader(
     namespace = "com.patterns",
-    id = "SP_NAKED_LEVELS_1_3",
-    name = "SP Naked Levels 1.3",
+    id = "SP_NAKED_LEVELS_1_4",
+    name = "SP Naked Levels 1.4",
     label = "SP Naked Levels",
     desc = "Голые tVAH / tVAL / tPOC RTH-сессий: линия живёт, пока уровень не накроют 2 TPO-принта в одной сессии; single print не гасит",
     menu = "Patterns",
@@ -55,7 +55,7 @@ import java.util.TreeMap;
     supportsBarUpdates = false)
 public class SpLevelsStudy extends Study {
   /** Версия и сборка: build.sh подставляет в BUILD дату и коммит; в исходниках — "dev". */
-  static final String VERSION = "1.3";
+  static final String VERSION = "1.4";
   static final String BUILD = "dev";
 
   // ---- сессии: только RTH ES, 08:30–15:00 CT
@@ -241,7 +241,8 @@ public class SpLevelsStudy extends Study {
   private static String tip(NakedLevel l, Grid grid) {
     StringBuilder b = new StringBuilder()
         .append(l.type.label).append(' ').append(D.format(Instant.ofEpochMilli(l.sessionStart).atZone(TZ)))
-        .append(": квадрат ").append(String.format("%.2f–%.2f", grid.bottom(l.row), grid.bottom(l.row + 1)));
+        .append(": квадрат ").append(String.format("%.2f", grid.bottom(l.row)))
+        .append(" (").append(l.prints).append(" TPO)");
     if (l.singlePrintPasses > 0) b.append(", пережил single print: ").append(l.singlePrintPasses);
     if (l.isNaked()) b.append(", голый");
     else b.append(", перекрыт ").append(DT.format(Instant.ofEpochMilli(l.coveredAt).atZone(TZ)));

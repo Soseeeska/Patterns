@@ -31,7 +31,10 @@ public final class LevelEngine {
 
   private static void add(List<NakedLevel> out, EnumSet<LevelType> types, LevelType t,
                           int row, Session s, long from) {
-    if (types.contains(t)) out.add(new NakedLevel(t, row, s.start, from));
+    if (!types.contains(t)) return;
+    NakedLevel l = new NakedLevel(t, row, s.start, from);
+    l.prints = (int) s.tpo.at(row);
+    out.add(l);
   }
 
   /**

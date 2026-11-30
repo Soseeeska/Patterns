@@ -2,8 +2,9 @@ package patterns.splevels;
 
 /**
  * Сетка квадратов TPO, как в профиле MotiveWave (tickInterval 4 у ES: квадрат 1 п.).
- * Квадрат q — цены [q·size, (q+1)·size). Период ставит принт в квадраты от квадрата своего low до квадрата
- * своего high; high ровно на границе в верхний квадрат не заходит (как в TPO Zones).
+ * Квадрат q — тики цен q·size … q·size + size − тик (у ES квадрат 7285 — это 7285.00, .25, .50, .75).
+ * Период ставит принт в каждый квадрат, где был хоть один его тик: от квадрата low до квадрата high включительно
+ * (high 7285.00 — уже квадрат 7285).
  */
 public final class Grid {
   public final double size;
@@ -14,7 +15,7 @@ public final class Grid {
   public int lowRow(double low) { return (int) Math.floor(low / size + EPS); }
 
   public int highRow(double high, double low) {
-    return Math.max(lowRow(low), (int) Math.floor(high / size - EPS));
+    return Math.max(lowRow(low), (int) Math.floor(high / size + EPS));
   }
 
   /** Середина квадрата — там рисуется линия уровня. */
