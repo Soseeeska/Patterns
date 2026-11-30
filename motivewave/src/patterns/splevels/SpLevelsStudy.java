@@ -40,12 +40,12 @@ import java.util.TreeMap;
  *
  * Обёртка SDK: настройки и линии. Расчёт — LevelEngine (без SDK). Вызовы SDK — только те, что есть в sdk-stubs/
  * (их сигнатуры сняты с класса, собранного настоящим SDK, — те же, что у TPO Zones). В jar классы лежат в пакете
- * версии (build.sh: patterns.splevels → patterns.splevels.v1_0), версия и сборка — в строке info индикатора.
+ * версии (build.sh: patterns.splevels → patterns.splevels.v1_1), версия и сборка — в строке info индикатора.
  */
 @StudyHeader(
     namespace = "com.patterns",
-    id = "SP_NAKED_LEVELS_1_0",
-    name = "SP Naked Levels 1.0",
+    id = "SP_NAKED_LEVELS_1_1",
+    name = "SP Naked Levels 1.1",
     label = "SP Naked Levels",
     desc = "Голые tVAH / tVAL / tPOC RTH-сессий: линия живёт, пока уровень не накроют 2 TPO-принта в одной сессии; single print не гасит",
     menu = "Patterns",
@@ -55,12 +55,12 @@ import java.util.TreeMap;
     supportsBarUpdates = false)
 public class SpLevelsStudy extends Study {
   /** Версия и сборка: build.sh подставляет в BUILD дату и коммит; в исходниках — "dev". */
-  static final String VERSION = "1.0";
+  static final String VERSION = "1.1";
   static final String BUILD = "dev";
 
   // ---- сессии: только RTH ES, 08:30–15:00 CT
   static final ZoneId TZ = ZoneId.of("America/Chicago");
-  static final int RTH_START_MIN = 8 * 60 + 30, RTH_END_MIN = 15 * 60;
+  static final int RTH_START_MIN = 8 * 60 + 30, RTH_END_MIN = 15 * 60, ETH_START_MIN = 17 * 60;
   /** Голые линии — вправо за последнюю свечу на столько. */
   static final long EXTEND_MS = 86_400_000L;
 
@@ -157,9 +157,12 @@ public class SpLevelsStudy extends Study {
       if (byDate.isEmpty()) return;
 
       List<Session> list = new ArrayList<>(byDate.values());
-      long now = Math.max(System.currentTimeMillis(), lastBar);
+      // уровни текущего дня не показываются: RTH-сессия даёт уровни только с начала следующего торгового дня
+      // (Globex 17:00 CT); сама текущая сессия при этом гасит старые уровни
+      LocalDate today = tradingDay(lastBar);
+      List<LocalDate> dates = new ArrayList<>(byDate.keySet());
       boolean[] complete = new boolean[list.size()];
-      for (int i = 0; i < list.size(); i++) complete[i] = now >= list.get(i).end;
+      for (int i = 0; i < list.size(); i++) complete[i] = dates.get(i).isBefore(today);
 
       List<NakedLevel> levels = LevelEngine.run(list, complete, vaPct, minPrints, types);
       int naked = draw(levels, tick, lastBar + 30 * 60_000L + EXTEND_MS);
@@ -180,6 +183,12 @@ public class SpLevelsStudy extends Study {
     DataSeries s = series(ctx);
     if (s == null || s.size() == 0) return;
     if (!key(s).equals(computedKey)) calculateValues(ctx);
+  }
+
+  /** Торговый день бара: с 17:00 CT (открытие Globex) — уже следующий день. */
+  static LocalDate tradingDay(long t) {
+    LocalDateTime lt = LocalDateTime.ofInstant(Instant.ofEpochMilli(t), TZ);
+    return lt.getHour() * 60 + lt.getMinute() >= ETH_START_MIN ? lt.toLocalDate().plusDays(1) : lt.toLocalDate();
   }
 
   private static String key(DataSeries s) {
