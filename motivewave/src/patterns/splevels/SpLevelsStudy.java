@@ -40,12 +40,12 @@ import java.util.TreeMap;
  *
  * Обёртка SDK: настройки и линии. Расчёт — LevelEngine (без SDK). Вызовы SDK — только те, что есть в sdk-stubs/
  * (их сигнатуры сняты с класса, собранного настоящим SDK, — те же, что у TPO Zones). В jar классы лежат в пакете
- * версии (build.sh: patterns.splevels → patterns.splevels.v1_2), версия и сборка — в строке info индикатора.
+ * версии (build.sh: patterns.splevels → patterns.splevels.v1_3), версия и сборка — в строке info индикатора.
  */
 @StudyHeader(
     namespace = "com.patterns",
-    id = "SP_NAKED_LEVELS_1_2",
-    name = "SP Naked Levels 1.2",
+    id = "SP_NAKED_LEVELS_1_3",
+    name = "SP Naked Levels 1.3",
     label = "SP Naked Levels",
     desc = "Голые tVAH / tVAL / tPOC RTH-сессий: линия живёт, пока уровень не накроют 2 TPO-принта в одной сессии; single print не гасит",
     menu = "Patterns",
@@ -55,7 +55,7 @@ import java.util.TreeMap;
     supportsBarUpdates = false)
 public class SpLevelsStudy extends Study {
   /** Версия и сборка: build.sh подставляет в BUILD дату и коммит; в исходниках — "dev". */
-  static final String VERSION = "1.2";
+  static final String VERSION = "1.3";
   static final String BUILD = "dev";
 
   // ---- сессии: только RTH ES, 08:30–15:00 CT
@@ -107,7 +107,7 @@ public class SpLevelsStudy extends Study {
     SettingGroup rule = tab.addGroup("Правило");
     rule.addRow(new IntegerDescriptor(MIN_PRINTS, "Принтов в одной сессии, чтобы погасить уровень", 2, 1, 20, 1));
     rule.addRow(new IntegerDescriptor(SESSIONS, "Сессий назад", 30, 2, 500, 1));
-    rule.addRow(new IntegerDescriptor(VA_PCT, "Value Area, %", 70, 50, 95, 1));
+    rule.addRow(new IntegerDescriptor(VA_PCT, "Value Area, %", 68, 50, 95, 1));
     rule.addRow(new BarSizeDescriptor(BAR30, "TPO-период (30 мин, не менять)", BarSize.minute(30)));
   }
 
@@ -132,7 +132,7 @@ public class SpLevelsStudy extends Study {
       Grid grid = new Grid(TICKS_PER_SQUARE * tick);
       int minPrints = st.getInteger(MIN_PRINTS, 2);
       int maxSessions = st.getInteger(SESSIONS, 30);
-      double vaPct = st.getInteger(VA_PCT, 70) / 100.0;
+      double vaPct = st.getInteger(VA_PCT, 68) / 100.0;
       EnumSet<LevelType> types = EnumSet.noneOf(LevelType.class);
       for (LevelType t : LevelType.values()) if (st.getBoolean(SHOW.get(t), true)) types.add(t);
 

@@ -52,7 +52,7 @@ public final class EsReplay {
     try (PrintWriter w = new PrintWriter(out.resolve("profiles.csv").toFile())) {
       w.println("date,tpoc,tval,tvah");
       for (int i = 0; i < sessions.size(); i++) {
-        int[] va = sessions.get(i).tpo.valueArea(0.70);
+        int[] va = sessions.get(i).tpo.valueArea(0.68);
         w.printf("%s,%s,%s,%s%n", dates.get(i), grid.center(va[0]), grid.center(va[1]), grid.center(va[2]));
       }
     }
@@ -61,7 +61,7 @@ public final class EsReplay {
     List<Session> win = sessions.subList(from, sessions.size());
     boolean[] complete = new boolean[win.size()];
     java.util.Arrays.fill(complete, true);
-    List<NakedLevel> levels = LevelEngine.run(win, complete, 0.70, 2, EnumSet.allOf(LevelType.class));
+    List<NakedLevel> levels = LevelEngine.run(win, complete, 0.68, 2, EnumSet.allOf(LevelType.class));
 
     Map<Long, String> dateOf = new LinkedHashMap<>();
     for (int i = 0; i < sessions.size(); i++) dateOf.put(sessions.get(i).start, dates.get(i));

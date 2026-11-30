@@ -62,8 +62,10 @@ public final class RowProfile {
   }
 
   /**
-   * Value Area по Далтону: от POC сравниваются суммы двух следующих строк
-   * сверху и снизу, добавляется большая пара; при равенстве — обе.
+   * Value Area как у TPO-профиля MotiveWave (Range Type: Time): от POC по одной строке — сравнивается
+   * следующая строка сверху и следующая снизу, добавляется большая; при равенстве — верхняя. Пока счёт
+   * не дойдёт до pct от всех TPO. Сверено по скриншоту 27.11.2026 (RTH): верх профиля с 2 принтами
+   * входит в VA раньше строк с 3 принтами внизу — так получается только при «равенство — вверх».
    * Возвращает {poc, val, vah} в строках.
    */
   public int[] valueArea(double pct) {
@@ -73,22 +75,10 @@ public final class RowProfile {
     int lo = poc, hi = poc;
     double acc = counts[poc];
     while (acc < target && (lo > 0 || hi < n - 1)) {
-      double up = hi < n - 1 ? sum(hi + 1, Math.min(hi + 2, n - 1)) : -1;
-      double dn = lo > 0 ? sum(Math.max(lo - 2, 0), lo - 1) : -1;
-      if (up >= dn && up >= 0) {
-        int newHi = Math.min(hi + 2, n - 1);
-        acc += sum(hi + 1, newHi);
-        hi = newHi;
-        if (up == dn && lo > 0) {
-          int newLo = Math.max(lo - 2, 0);
-          acc += sum(newLo, lo - 1);
-          lo = newLo;
-        }
-      } else {
-        int newLo = Math.max(lo - 2, 0);
-        acc += sum(newLo, lo - 1);
-        lo = newLo;
-      }
+      double up = hi < n - 1 ? counts[hi + 1] : -1;
+      double dn = lo > 0 ? counts[lo - 1] : -1;
+      if (up >= dn) acc += counts[++hi];
+      else acc += counts[--lo];
     }
     return new int[] {low + poc, low + lo, low + hi};
   }

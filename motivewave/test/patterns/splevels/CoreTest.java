@@ -10,7 +10,8 @@ public final class CoreTest {
   private static int failed, passed;
 
   public static void main(String[] args) {
-    valueAreaDalton();
+    valueAreaMotiveWave();
+    valueAreaFridayScreenshot();
     pocTieBreak();
     gridSquares();
     singlePrintDoesNotCover();
@@ -25,17 +26,36 @@ public final class CoreTest {
 
   // --- профиль ---
 
-  static void valueAreaDalton() {
+  static void valueAreaMotiveWave() {
     RowProfile p = new RowProfile();
-    // счёт по строкам 0..6: 1 2 4 6 3 2 1  (сумма 19, 70% = 13.3)
+    // счёт по строкам 0..6: 1 2 4 6 3 2 1  (сумма 19, 68% = 12.92)
     int[] c = {1, 2, 4, 6, 3, 2, 1};
     for (int r = 0; r < c.length; r++) p.add(r, r, c[r]);
-    int[] va = p.valueArea(0.70);
-    // POC=3 (6). Сверху 3+2=5, снизу 4+2=6 -> вниз: acc=12, lo=1.
-    // Сверху 5, снизу 1 (одна строка) -> вверх: acc=17 >= 13.3, hi=5.
+    int[] va = p.valueArea(0.68);
+    // POC=3. Сверху 3, снизу 4 -> вниз (10). Сверху 3, снизу 2 -> вверх (13 >= 12.92).
     check("VA poc", va[0] == 3);
-    check("VA val", va[1] == 1);
-    check("VA vah", va[2] == 5);
+    check("VA val", va[1] == 2);
+    check("VA vah", va[2] == 4);
+
+    RowProfile t = new RowProfile();
+    int[] d = {2, 3, 5, 3, 2};   // 15, 68% = 10.2
+    for (int r = 0; r < d.length; r++) t.add(r, r, d[r]);
+    int[] vt = t.valueArea(0.68);
+    // равенство 3/3 -> вверх (8); сверху 2, снизу 3 -> вниз (11)
+    check("VA tie goes up: val", vt[1] == 1);
+    check("VA tie goes up: vah", vt[2] == 3);
+  }
+
+  /** Пятница 27.11.2026, RTH, квадраты 1 п. — счёт TPO снят со скриншота профиля MotiveWave (VA 7261–7320, POC 7284). */
+  static void valueAreaFridayScreenshot() {
+    int[] top = {2,2,2,2,2,2,2,2,2,2,2,2,2,3,3,3,3,3,3,3,4,4,4,4,4,4,4,5,5,5,4,4,5,5,5,5,6,5,5,5,4,4,
+        3,3,3,3,3,3,3,3,3,3,3,3,2,2,3,3,3,3,3,3,3,3,3,3,3,3,2,2,3,2,2,1,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,1,1,1,1};
+    RowProfile p = new RowProfile();
+    for (int i = 0; i < top.length; i++) p.add(7320 - i, 7320 - i, top[i]);
+    int[] va = p.valueArea(0.68);
+    check("Friday POC 7284", va[0] == 7284);
+    check("Friday VAH = top 7320", va[2] == 7320);
+    check("Friday VAL 7261..7264 (MW 7261)", va[1] >= 7261 && va[1] <= 7264);
   }
 
   static void pocTieBreak() {
@@ -80,7 +100,7 @@ public final class CoreTest {
   static List<NakedLevel> run(List<Session> sessions, int minPrints) {
     boolean[] complete = new boolean[sessions.size()];
     complete[0] = true;   // уровни даёт только первая сессия
-    return LevelEngine.run(sessions, complete, 0.70, minPrints, EnumSet.of(LevelType.TPOC));
+    return LevelEngine.run(sessions, complete, 0.68, minPrints, EnumSet.of(LevelType.TPOC));
   }
 
   static void singlePrintDoesNotCover() {
@@ -149,7 +169,7 @@ public final class CoreTest {
     live.addTpoPeriod(1000, 1100, 105, 106);
     live.addTpoPeriod(1100, 1200, 104, 105);
     boolean[] complete = {true, false};
-    List<NakedLevel> l = LevelEngine.run(List.of(a, live), complete, 0.70, 2, EnumSet.allOf(LevelType.class));
+    List<NakedLevel> l = LevelEngine.run(List.of(a, live), complete, 0.68, 2, EnumSet.allOf(LevelType.class));
     check("live session: levels only from origin", l.stream().allMatch(x -> x.sessionStart == 0));
     check("live session: TPOC covered live", !tpoc(l).isNaked() && tpoc(l).coveredAt == 1200);
   }
