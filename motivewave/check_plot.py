@@ -1,8 +1,9 @@
 """Проверочная картинка: 30m-свечи ES и уровни из EsReplay (как их нарисует студия).
 
     ./build.sh --check
-    python motivewave/check_plot.py [сессий_на_картинке]
+    python motivewave/check_plot.py [сессий_на_картинке] [--covered]
 
+Как в студии по умолчанию, рисуются только голые уровни; --covered — ещё и перекрытые до точки перекрытия.
 Пишет motivewave/build/es_replay/check.png.
 """
 import sys
@@ -17,7 +18,7 @@ ROOT = Path(__file__).resolve().parent
 COLORS = {"tVAH": "#1e90ff", "tVAL": "#1e90ff", "tPOC": "#ff8c00"}
 
 
-def main(n_sessions: int = 20) -> None:
+def main(n_sessions: int = 20, show_covered: bool = False) -> None:
     bars = pd.read_csv(ROOT.parent / "data/ES_30m_RTH.csv", header=None,
                        names=["ts", "o", "h", "l", "c", "v"])
     bars["date"] = bars.ts.str[:8]
@@ -43,6 +44,8 @@ def main(n_sessions: int = 20) -> None:
     n = len(bars)
     lo, hi = bars.l.min(), bars.h.max()
     for _, r in lv.iterrows():
+        if not show_covered and not pd.isna(r.covered_at):
+            continue
         if not (lo - 5 <= r.price <= hi + 5):
             continue
         x0 = end_x.get(r.draw_from, 0 if r.draw_from < bars.t.iloc[0] else None)
@@ -60,7 +63,8 @@ def main(n_sessions: int = 20) -> None:
     ax.set_ylim(lo - 5, hi + 5)
     ax.set_xticks([])
     ax.set_title("ES 30m RTH: голые tVAH / tVAL / tPOC, переживающие single prints "
-                 "(линия кончается на 2-м принте в одной сессии)",
+                 + ("(линия кончается на 2-м принте в одной сессии)" if show_covered
+                    else "(перекрытые 2 принтами в одной сессии не рисуются)"),
                  fontsize=10)
     ax.grid(axis="y", lw=0.3, alpha=0.4)
     out = ROOT / "build/es_replay/check.png"
@@ -70,4 +74,5 @@ def main(n_sessions: int = 20) -> None:
 
 
 if __name__ == "__main__":
-    main(int(sys.argv[1]) if len(sys.argv) > 1 else 20)
+    args = [a for a in sys.argv[1:] if a != "--covered"]
+    main(int(args[0]) if args else 20, "--covered" in sys.argv[1:])

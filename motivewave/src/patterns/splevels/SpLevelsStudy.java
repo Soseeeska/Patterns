@@ -40,12 +40,12 @@ import java.util.TreeMap;
  *
  * Обёртка SDK: настройки и линии. Расчёт — LevelEngine (без SDK). Вызовы SDK — только те, что есть в sdk-stubs/
  * (их сигнатуры сняты с класса, собранного настоящим SDK, — те же, что у TPO Zones). В jar классы лежат в пакете
- * версии (build.sh: patterns.splevels → patterns.splevels.v1_5), версия и сборка — в строке info индикатора.
+ * версии (build.sh: patterns.splevels → patterns.splevels.v1_6), версия и сборка — в строке info индикатора.
  */
 @StudyHeader(
     namespace = "com.patterns",
-    id = "SP_NAKED_LEVELS_1_5",
-    name = "SP Naked Levels 1.5",
+    id = "SP_NAKED_LEVELS_1_6",
+    name = "SP Naked Levels 1.6",
     label = "SP Naked Levels",
     desc = "Голые tVAH / tVAL / tPOC RTH-сессий: линия живёт, пока уровень не накроют 2 TPO-принта в одной сессии; single print не гасит",
     menu = "Patterns",
@@ -55,7 +55,7 @@ import java.util.TreeMap;
     supportsBarUpdates = false)
 public class SpLevelsStudy extends Study {
   /** Версия и сборка: build.sh подставляет в BUILD дату и коммит; в исходниках — "dev". */
-  static final String VERSION = "1.5";
+  static final String VERSION = "1.6";
   static final String BUILD = "dev";
 
   // ---- сессии: только RTH ES, 08:30–15:00 CT
@@ -102,7 +102,8 @@ public class SpLevelsStudy extends Study {
     SettingGroup view = tab.addGroup("Вид");
     view.addRow(new IntegerDescriptor(OPACITY, "Непрозрачность линий, %", 45, 5, 100, 5));
     view.addRow(new IntegerDescriptor(WIDTH, "Толщина линий", 1, 1, 5, 1));
-    view.addRow(new BooleanDescriptor(SHOW_COVERED, "Показывать перекрытые уровни до точки перекрытия", true));
+    // по умолчанию перекрытые уровни не рисуются: на графике только голые линии
+    view.addRow(new BooleanDescriptor(SHOW_COVERED, "Показывать перекрытые уровни до точки перекрытия", false));
 
     SettingGroup rule = tab.addGroup("Правило");
     rule.addRow(new IntegerDescriptor(MIN_PRINTS, "Принтов в одной сессии, чтобы погасить уровень", 2, 1, 20, 1));
@@ -214,7 +215,7 @@ public class SpLevelsStudy extends Study {
     Settings st = getSettings();
     int opacity = st.getInteger(OPACITY, 45);
     int width = st.getInteger(WIDTH, 1);
-    boolean showCovered = st.getBoolean(SHOW_COVERED, true);
+    boolean showCovered = st.getBoolean(SHOW_COVERED, false);
     Map<LevelType, Color> color = new EnumMap<>(LevelType.class);
     for (LevelType t : LevelType.values()) {
       Color c = st.getColor(COLOR.get(t));
