@@ -51,3 +51,12 @@ def test_stop_first_1m_order_and_tie():
     assert stop_first_1m(np.array([102.0]), np.array([98.0]), 0, 100.0, 2.0) == (1.0, True)
     s, t = stop_first_1m(mH, mL, 2, 100.0, 5.0)
     assert np.isnan(s) and not t
+
+
+def test_regime_overlap_and_drive():
+    from tpo.invalidation import Prev as P
+    from tpo.regime import features
+    # каждый период целиком в новых ценах вверх: перекрытие 0, close D у верхнего края
+    H = np.array([101.0, 102, 103, 104]); L = np.array([100.0, 101, 102, 103]); C = H - 0.25
+    f = features(100.0, H, L, C, np.ones(4), 3, P(110, 90, 105, 95, 100, 100), 10.0, 2.0, 4.0, 0.25)
+    assert f["overlap"] == 0.0 and f["drive_rel"] > 0.3 and f["pos_extreme"] == 0.875 and f["rot_abs"] == 6

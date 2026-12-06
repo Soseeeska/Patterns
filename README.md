@@ -25,7 +25,7 @@
 
 ```bash
 pip install -r requirements.txt
-python -m pytest -q tests          # 49 тестов
+python -m pytest -q tests          # 50 тестов
 ```
 
 Все скрипты запускаются из корня: `python -m scripts.<имя> [аргументы]`. Результаты пишутся в `output/`
@@ -50,6 +50,7 @@ python -m pytest -q tests          # 49 тестов
 | `day_context.py` | спайк последнего периода, single prints, серые зоны, положение open / IB к вчерашнему профилю |
 | `plot.py` | отрисовка TPO-профиля дня, 30m-бары поверх дневной оси |
 | `patterns.py` | признаки дня и события из торговых заметок (параллельная ветка, `config.patterns`) |
+| `regime.py` | признаки «баланс или тренд» к концу периода (перекрытие периодов, уход от open, rotation factor, форма) |
 | `invalidation.py` | инвалидации гипотезы дня: возврат в VA, OTD, провал IB, гэп, отторжение / принятие, флип VWAP; исходы после события |
 
 ## Скрипты по темам
@@ -68,6 +69,7 @@ python -m pytest -q tests          # 49 тестов
 | `composites_view` | несколько композитов подряд на одной ценовой шкале |
 | `invalidation_stats` | инвалидации гипотезы дня против базы, по периоду, убеждению, типу дня (`docs/invalidation_report_ES.md`) |
 | `invalidation_1m` | то же со стопом / целью и VWAP по минуткам, проверка на 2017–2020; файл минуток — аргументом (в git его нет) |
+| `regime_cd` | баланс или тренд к C / D: признаки, модели, правило, инвалидации по классу дня (`docs/regime_cd_report_ES.md`) |
 | `m1_to_30m` | 30m RTH из минуток (`data/ES_30m_RTH_from1m.csv`) |
 
 **HVN-зоны**

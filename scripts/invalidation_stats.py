@@ -82,7 +82,7 @@ def build(instrument: str = "ES", m1: dict | None = None):
             # база: любой бар дня
             for k in range(n - 1):
                 o = outcome(day, k, day.C[k], R, np.full(n, np.inf))
-                base_rows.append({"k": k, "dist": o["dist"] / t.avg, "resumed": o["resumed"],
+                base_rows.append({"date": t.date, "k": k, "dist": o["dist"] / t.avg, "resumed": o["resumed"],
                                   "stop": o["stop"], "close_beyond": o["close_beyond"],
                                   "stop1m": (stop_first_1m(day.mH, day.mL, (k + 1) * 30, day.C[k], R)[0]
                                              if day.mH is not None else np.nan),
