@@ -22,8 +22,8 @@ import pandas as pd
 from scripts.stage1_profiles import load_adjusted
 from tpo.data import ROOT, load_config
 from tpo.day_type import classify_days
-from tpo.invalidation import (LETTERS, Day, Prev, all_events, context, minute_vwap, mirror_day, outcome,
-                              stop_first_1m)
+from tpo.invalidation import (LETTERS, Day, Prev, all_events, context, minute_vwap, mirror_day,
+                              new_side_mfe_1m, new_side_trade_1m, outcome, stop_first_1m)
 
 R_SHARE = 0.2
 GAP_TICKS = 8
@@ -47,6 +47,15 @@ NAMES = {
     "vwap_mid": "VWAP: флип мида",
     "vwap_half": "VWAP: флип противоположной 0.5σ",
 }
+
+
+def new_side_1m(day: Day, start: int, price: float) -> dict:
+    """Сделки в новую сторону по минуткам: стоп 2.5 п., цель 2.5 / 5 п.; ход в новую сторону до стопа 2.5 п."""
+    if day.mH is None:
+        return {"ns_1r": np.nan, "ns_2r": np.nan, "ns_mfe": np.nan}
+    return {"ns_1r": new_side_trade_1m(day.mH, day.mL, start, price, STOP_PTS, STOP_PTS),
+            "ns_2r": new_side_trade_1m(day.mH, day.mL, start, price, STOP_PTS, TARGET_PTS),
+            "ns_mfe": new_side_mfe_1m(day.mH, day.mL, start, price, STOP_PTS)}
 
 
 def day_arrays(g: pd.DataFrame) -> Day:
@@ -82,7 +91,9 @@ def build(instrument: str = "ES", m1: dict | None = None):
             # база: любой бар дня
             for k in range(n - 1):
                 o = outcome(day, k, day.C[k], R, np.full(n, np.inf))
-                base_rows.append({"date": t.date, "k": k, "dist": o["dist"] / t.avg, "resumed": o["resumed"],
+                base_rows.append({"date": t.date, "sign": sign, "k": k, "dist": o["dist"] / t.avg,
+                                  "dist2": o["dist2"] / t.avg, "extended": o["extended"],
+                                  **new_side_1m(day, (k + 1) * 30, day.C[k]), "resumed": o["resumed"],
                                   "stop": o["stop"], "close_beyond": o["close_beyond"],
                                   "stop1m": (stop_first_1m(day.mH, day.mL, (k + 1) * 30, day.C[k], R)[0]
                                              if day.mH is not None else np.nan),
@@ -109,12 +120,14 @@ def build(instrument: str = "ES", m1: dict | None = None):
                     s1, tie = stop_first_1m(day.mH, day.mL, start, e.price, R)
                     s2 = stop_first_1m(day.mH, day.mL, start, e.price, STOP_PTS, TARGET_PTS)[0]
                     s3 = stop_first_1m(day.mH, day.mL, start, e.price, STOP_PTS)[0]
+                ns = new_side_1m(day, start if day.mH is not None else 0, e.price)
                 row = {"date": t.date, "dir": "лонг" if sign == 1 else "шорт", "kind": e.kind, "sub": e.sub,
                        "k": e.k, "period": LETTERS[e.k], "kb": KBUCKET[e.k], "price": sign * e.price,
                        "dist": o["dist"] / t.avg, **{x: o[x] for x in ("resumed", "stop", "close_beyond", "reversed",
                                                             "resumed_while_off", "resumed_after_rev")},
                        "target_hit": (bool(day.L[e.k + 1:].min() <= e.target) if not np.isnan(e.target) else np.nan),
-                       "stop1m": s1, "tie1m": tie, "stop2r": s2, "stop1r": s3,
+                       "stop1m": s1, "tie1m": tie, "stop2r": s2, "stop1r": s3, **ns,
+                       "dist2": o["dist2"] / t.avg, "extended": o["extended"],
                        "day_type": t.day_type, "post": post, **context(day, prev, e.k)}
                 ev_rows.append(row)
     ev, base = pd.DataFrame(ev_rows), pd.DataFrame(base_rows)

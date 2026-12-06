@@ -25,7 +25,7 @@
 
 ```bash
 pip install -r requirements.txt
-python -m pytest -q tests          # 50 тестов
+python -m pytest -q tests          # 51 тест
 ```
 
 Все скрипты запускаются из корня: `python -m scripts.<имя> [аргументы]`. Результаты пишутся в `output/`
@@ -71,6 +71,7 @@ python -m pytest -q tests          # 50 тестов
 | `invalidation_1m` | то же со стопом / целью и VWAP по минуткам, проверка на 2017–2020; файл минуток — аргументом (в git его нет) |
 | `regime_cd` | баланс или тренд к C / D: признаки, модели, правило, инвалидации по классу дня (`docs/regime_cd_report_ES.md`) |
 | `regime_stop_scan` | сделка в старую сторону от инвалидации по минуткам при стопе 2.5–15 п., по классу дня к D |
+| `conviction_view` | три рабочие инвалидации как убеждение на день: направление, место открытия, правило к D, сделки 2.5 п. (`docs/conviction_report_ES.md`) |
 | `m1_to_30m` | 30m RTH из минуток (`data/ES_30m_RTH_from1m.csv`) |
 
 **HVN-зоны**

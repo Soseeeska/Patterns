@@ -240,8 +240,11 @@ def outcome(d: Day, k: int, price: float, R: float, reverse: np.ndarray) -> dict
     new_hi = np.flatnonzero(d.H > pre)
     new_hi = new_hi[new_hi > k]
     first_new = int(new_hi[0]) if len(new_hi) else None
+    low_pre = d.L[:k + 1].min()
     return {"resumed": first_new is not None, "stop": stop, "close_beyond": bool(d.C[-1] < price),
             "reversed": rk is not None, "dist": pre - price,
+            # новая сторона: после события новый Low дня (день расширяется против гипотезы)
+            "extended": bool(La.min() < low_pre), "dist2": price - low_pre,
             # новый экстремум случился, пока гипотеза была «выключена» (до обратной инвалидации)
             "resumed_while_off": first_new is not None and (rk is None or first_new <= rk),
             # после обратной инвалидации старая сторона дала новый экстремум (rk < n-1)
@@ -262,6 +265,29 @@ def stop_first_1m(mH: np.ndarray, mL: np.ndarray, start: int, price: float, R: f
     if np.isinf(i_dn) and np.isinf(i_up):
         return np.nan, False
     return (1.0 if i_dn <= i_up else 0.0), bool(i_dn == i_up)
+
+
+def new_side_trade_1m(mH: np.ndarray, mL: np.ndarray, start: int, price: float, stop: float,
+                      target: float) -> float:
+    """Сделка в НОВУЮ сторону (для гипотезы лонг — шорт) по price с минуты start: 1 — цель (price − target) раньше
+    стопа (price + stop), 0 — стоп раньше или в одной минуте с целью, nan — ни то ни другое до конца RTH."""
+    h, l = mH[start:], mL[start:]
+    st = np.flatnonzero(h >= price + stop)
+    tg = np.flatnonzero(l <= price - target)
+    i_st = st[0] if len(st) else np.inf
+    i_tg = tg[0] if len(tg) else np.inf
+    if np.isinf(i_st) and np.isinf(i_tg):
+        return np.nan
+    return 1.0 if i_tg < i_st else 0.0
+
+
+def new_side_mfe_1m(mH: np.ndarray, mL: np.ndarray, start: int, price: float, stop: float) -> float:
+    """Сколько пунктов цена прошла в новую сторону (вниз для гипотезы лонг) до того, как ушла на stop против
+    (минута стопа не считается), или до конца RTH."""
+    h, l = mH[start:], mL[start:]
+    st = np.flatnonzero(h >= price + stop)
+    end = st[0] if len(st) else len(l)
+    return float(max(price - l[:end].min(), 0.0)) if end > 0 else 0.0
 
 
 def minute_vwap(mH, mL, mC, mV, per: int = 30) -> tuple[np.ndarray, np.ndarray]:

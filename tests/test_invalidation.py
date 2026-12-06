@@ -60,3 +60,11 @@ def test_regime_overlap_and_drive():
     H = np.array([101.0, 102, 103, 104]); L = np.array([100.0, 101, 102, 103]); C = H - 0.25
     f = features(100.0, H, L, C, np.ones(4), 3, P(110, 90, 105, 95, 100, 100), 10.0, 2.0, 4.0, 0.25)
     assert f["overlap"] == 0.0 and f["drive_rel"] > 0.3 and f["pos_extreme"] == 0.875 and f["rot_abs"] == 6
+
+
+def test_new_side_trade_and_mfe():
+    from tpo.invalidation import new_side_mfe_1m, new_side_trade_1m
+    mH = np.array([100.5, 101.0, 100.0]); mL = np.array([99.0, 97.0, 94.0])
+    assert new_side_trade_1m(mH, mL, 0, 100.0, 2.5, 2.5) == 1.0           # цель −2.5 во второй минуте, стопа нет
+    assert new_side_trade_1m(np.array([103.0]), np.array([97.0]), 0, 100.0, 2.5, 2.5) == 0.0   # в одной минуте — стоп
+    assert new_side_mfe_1m(mH, mL, 0, 100.0, 2.5) == 6.0
