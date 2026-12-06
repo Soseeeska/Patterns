@@ -27,6 +27,7 @@ from tpo.invalidation import (LETTERS, Day, Prev, all_events, context, minute_vw
 
 R_SHARE = 0.2
 GAP_TICKS = 8
+STOP_PTS, TARGET_PTS = 2.5, 5.0          # сделка «как на минутке»: стоп 2.5 п., цель 2R (только с минутками)
 SPLIT = pd.Timestamp("2025-01-01")
 DIST_BINS = [-1e9, 0.05, 0.15, 0.3, 0.5, 1e9]
 KBUCKET = {0: "A–B", 1: "A–B", 2: "C", 3: "D–F", 4: "D–F", 5: "D–F", 6: "G–I", 7: "G–I", 8: "G–I",
@@ -84,7 +85,9 @@ def build(instrument: str = "ES", m1: dict | None = None):
                 base_rows.append({"k": k, "dist": o["dist"] / t.avg, "resumed": o["resumed"],
                                   "stop": o["stop"], "close_beyond": o["close_beyond"],
                                   "stop1m": (stop_first_1m(day.mH, day.mL, (k + 1) * 30, day.C[k], R)[0]
-                                             if day.mH is not None else np.nan)})
+                                             if day.mH is not None else np.nan),
+                                  "stop2r": (stop_first_1m(day.mH, day.mL, (k + 1) * 30, day.C[k], STOP_PTS,
+                                                           TARGET_PTS)[0] if day.mH is not None else np.nan)})
             re = t.re_direction
             re_hyp = {"up": "по гипотезе", "down": "против"}.get(re, "")
             if sign == -1:
@@ -96,26 +99,27 @@ def build(instrument: str = "ES", m1: dict | None = None):
                 if e.k >= n - 1:
                     continue
                 o = outcome(day, e.k, e.price, R, e.reverse)
-                s1 = tie = np.nan
+                s1 = tie = s2 = np.nan
                 if day.mH is not None:
                     start = (e.k + 1) * 30
                     if e.kind == "gap_fill":         # касание уровня — внутри бара: с минуты после касания
                         start = e.k * 30 + int(np.flatnonzero(day.mL[e.k * 30:] <= e.price)[0]) + 1
                     s1, tie = stop_first_1m(day.mH, day.mL, start, e.price, R)
+                    s2 = stop_first_1m(day.mH, day.mL, start, e.price, STOP_PTS, TARGET_PTS)[0]
                 row = {"date": t.date, "dir": "лонг" if sign == 1 else "шорт", "kind": e.kind, "sub": e.sub,
                        "k": e.k, "period": LETTERS[e.k], "kb": KBUCKET[e.k], "price": sign * e.price,
                        "dist": o["dist"] / t.avg, **{x: o[x] for x in ("resumed", "stop", "close_beyond", "reversed",
                                                             "resumed_while_off", "resumed_after_rev")},
                        "target_hit": (bool(day.L[e.k + 1:].min() <= e.target) if not np.isnan(e.target) else np.nan),
-                       "stop1m": s1, "tie1m": tie,
+                       "stop1m": s1, "tie1m": tie, "stop2r": s2,
                        "day_type": t.day_type, "post": post, **context(day, prev, e.k)}
                 ev_rows.append(row)
     ev, base = pd.DataFrame(ev_rows), pd.DataFrame(base_rows)
     for f in (ev, base):
         f["db"] = pd.cut(f.dist, DIST_BINS, labels=False)
-    bt = base.groupby(["k", "db"])[["resumed", "stop", "close_beyond", "stop1m"]].mean()
+    bt = base.groupby(["k", "db"])[["resumed", "stop", "close_beyond", "stop1m", "stop2r"]].mean()
     m = bt.reindex(pd.MultiIndex.from_arrays([ev.k, ev.db])).to_numpy()
-    ev["b_resumed"], ev["b_stop"], ev["b_close"], ev["b_stop1m"] = m[:, 0], m[:, 1], m[:, 2], m[:, 3]
+    ev["b_resumed"], ev["b_stop"], ev["b_close"], ev["b_stop1m"], ev["b_stop2r"] = (m[:, i] for i in range(5))
     return ev, base, len(d)
 
 

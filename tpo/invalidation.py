@@ -249,12 +249,14 @@ def outcome(d: Day, k: int, price: float, R: float, reverse: np.ndarray) -> dict
                                   if rk is not None and rk < n - 1 else np.nan)}
 
 
-def stop_first_1m(mH: np.ndarray, mL: np.ndarray, start: int, price: float, R: float) -> tuple[float, bool]:
-    """Лонг по price с минуты start: 1 — −R раньше +R, 0 — +R раньше, nan — ни то ни другое до конца RTH.
-    Стоп и цель в одной минуте — стоп (второе значение — была ли такая минута)."""
+def stop_first_1m(mH: np.ndarray, mL: np.ndarray, start: int, price: float, R: float,
+                  T: float | None = None) -> tuple[float, bool]:
+    """Лонг по price с минуты start, стоп R, цель T (по умолчанию = R): 1 — стоп раньше цели, 0 — цель раньше,
+    nan — ни то ни другое до конца RTH. Стоп и цель в одной минуте — стоп (второе значение — была ли такая минута)."""
+    T = R if T is None else T
     h, l = mH[start:], mL[start:]
     dn = np.flatnonzero(l <= price - R)
-    up = np.flatnonzero(h >= price + R)
+    up = np.flatnonzero(h >= price + T)
     i_dn = dn[0] if len(dn) else np.inf
     i_up = up[0] if len(up) else np.inf
     if np.isinf(i_dn) and np.isinf(i_up):

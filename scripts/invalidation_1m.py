@@ -8,8 +8,9 @@
 
 Вход: файл минуток ESZ6 RTH `YYYYMMDD HHMMSS,o,h,l,c,v`, время Europe/Berlin (выгрузка автора, в git не кладётся),
 по умолчанию data/ES_1m_RTH.csv. Сначала сверка: 30m из минуток против data/ES_30m_RTH.csv.
-Запуск:  python -m scripts.invalidation_1m [путь к минуткам]
-Результат: output/ES_invalidation_1m_events.csv, output/ES_invalidation_1m_tables.md
+Запуск:  python -m scripts.invalidation_1m [путь к минуткам] [ES_X|ES]
+Результат: output/<INSTR>_invalidation_1m_events.csv, output/<INSTR>_invalidation_1m_tables.md
+(INSTR по умолчанию ES_X — 30m из тех же минуток, 2017-04+; вторым аргументом можно ES).
 """
 from __future__ import annotations
 
@@ -23,6 +24,7 @@ from scripts.stage1_profiles import load_adjusted
 from tpo.data import ROOT, load_bars, load_config
 
 RTH_START, RTH_MIN = 510, 390          # 08:30 CT, 390 минут
+OOS_END = pd.Timestamp("2020-12-16")     # до этой даты — только из минуток: выводы по 30m получены после неё
 
 
 def load_1m(path) -> pd.DataFrame:
@@ -40,12 +42,12 @@ def load_1m(path) -> pd.DataFrame:
     return m.drop_duplicates(["date", "minute"]).sort_values(["date", "minute"]).reset_index(drop=True)
 
 
-def check_and_adjust(m: pd.DataFrame) -> tuple[dict, pd.DataFrame]:
+def check_and_adjust(m: pd.DataFrame, instrument: str = "ES_X") -> tuple[dict, pd.DataFrame]:
     """Сверка 30m из минуток с 30m-рядом и сдвиг минуток на back-adjust дня. Возвращает {date: минутки} только
     для дней, где все 390 минут есть и 30m совпали, и таблицу сверки."""
-    cfg = load_config(instrument="ES")
-    raw = load_bars("ES", cfg)
-    adj, *_ = load_adjusted("ES", cfg)
+    cfg = load_config(instrument=instrument)
+    raw = load_bars(instrument, cfg)
+    adj, *_ = load_adjusted(instrument, cfg)
     m = m.copy()
     m["period"] = m.minute // 30
     agg = m.groupby(["date", "period"]).agg(open=("open", "first"), high=("high", "max"), low=("low", "min"),
@@ -68,9 +70,11 @@ def check_and_adjust(m: pd.DataFrame) -> tuple[dict, pd.DataFrame]:
     return out, j
 
 
-def main(path: str = str(ROOT / "data" / "ES_1m_RTH.csv")) -> None:
+def main(path: str = str(ROOT / "data" / "ES_1m_RTH.csv"), instrument: str = "ES_X") -> None:
+    """instrument — 30m-ряд, с которым сверяются минутки и по которому считаются профили: ES_X (30m из тех же
+    минуток, 2017-04+; см. scripts/m1_to_30m.py) или ES (выгрузка 30m, 2020-12+)."""
     m = load_1m(path)
-    m1, chk = check_and_adjust(m)
+    m1, chk = check_and_adjust(m, instrument)
     print(f"Минутки: {m.date.nunique()} дней ({m.date.min():%Y-%m-%d} – {m.date.max():%Y-%m-%d}); "
           f"30m-баров сверено {len(chk)}, совпали {100 * chk.ok.mean():.1f}% "
           f"(open {100 * chk.ok_open.mean():.1f} / high {100 * chk.ok_high.mean():.1f} / "
@@ -78,19 +82,24 @@ def main(path: str = str(ROOT / "data" / "ES_1m_RTH.csv")) -> None:
           f"дней в расчёт: {len(m1)}")
     if not m1:
         raise SystemExit("Нет дней, где минутки совпали с 30m: проверьте формат и часовой пояс файла.")
-    ev, base, _ = build("ES", m1)
+    ev, base, _ = build(instrument, m1)
     ndays = ev.date.nunique()
     out = ROOT / "output"
     out.mkdir(exist_ok=True)
-    ev.to_csv(out / "ES_invalidation_1m_events.csv", index=False, float_format="%.3f")
+    ev.to_csv(out / f"{instrument}_invalidation_1m_events.csv", index=False, float_format="%.3f")
     pct = lambda s: round(100 * s.dropna().astype(float).mean(), 1) if len(s.dropna()) else np.nan
 
     def row(f):
         pre, post = f[f.date < SPLIT], f[f.date >= SPLIT]
+        oos, ins = f[f.date < OOS_END], f[f.date >= OOS_END]
         return {"n": len(f), "нет нового экстр. %": pct(~f.resumed), "база %": pct(1 - f.b_resumed),
                 "стоп раньше, 1m %": pct(f.stop1m), "база стоп 1m %": pct(f.b_stop1m),
                 "стоп раньше, 30m %": pct(f.stop), "стоп и цель в одной минуте %": pct(f.tie1m),
-                "стоп 1m до 2025 / 2025+": f"{pct(pre.stop1m)} / {pct(post.stop1m)} ({len(pre)}/{len(post)})"}
+                "2.5 п. / 5 п.: стоп %": pct(f.stop2r), "база 2.5/5 %": pct(f.b_stop2r),
+                "стоп 1m до 2025 / 2025+": f"{pct(pre.stop1m)} / {pct(post.stop1m)} ({len(pre)}/{len(post)})",
+                "нет нового экстр. / база: 2017–2020 · 2020-12+": (
+                    f"{pct(~oos.resumed)} / {pct(1 - oos.b_resumed)} ({len(oos)}) · "
+                    f"{pct(~ins.resumed)} / {pct(1 - ins.b_resumed)} ({len(ins)})")}
 
     def tab(f, by, min_n=15):
         rows = []
@@ -110,7 +119,7 @@ def main(path: str = str(ROOT / "data" / "ES_1m_RTH.csv")) -> None:
              "\n## 3. VWAP по минуткам: до / после цели\n", md(tab(c[c.kind.isin(["vwap_mid", "vwap_half"])], ["kind", "sub"], 5)),
              "\n## 4. По итоговому типу дня (с C)\n", md(tab(c, ["kind", "post"]))]
     text = "\n".join(parts) + "\n"
-    (out / "ES_invalidation_1m_tables.md").write_text(text, encoding="utf-8")
+    (out / f"{instrument}_invalidation_1m_tables.md").write_text(text, encoding="utf-8")
     print(text)
 
 
