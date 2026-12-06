@@ -24,7 +24,7 @@
 
 ```bash
 pip install -r requirements.txt
-python -m pytest -q tests          # 43 теста
+python -m pytest -q tests          # 48 тестов
 ```
 
 Все скрипты запускаются из корня: `python -m scripts.<имя> [аргументы]`. Результаты пишутся в `output/`
@@ -49,6 +49,7 @@ python -m pytest -q tests          # 43 теста
 | `day_context.py` | спайк последнего периода, single prints, серые зоны, положение open / IB к вчерашнему профилю |
 | `plot.py` | отрисовка TPO-профиля дня, 30m-бары поверх дневной оси |
 | `patterns.py` | признаки дня и события из торговых заметок (параллельная ветка, `config.patterns`) |
+| `invalidation.py` | инвалидации гипотезы дня: возврат в VA, OTD, провал IB, гэп, отторжение / принятие, флип VWAP; исходы после события |
 
 ## Скрипты по темам
 
@@ -64,6 +65,7 @@ python -m pytest -q tests          # 43 теста
 | `stage7_outside_open` | открытие вне диапазона прошлого дня × зоны |
 | `stage7_patterns`, `open_location_check`, `open_conviction_check` | статистика по торговым заметкам: место открытия, правило 80%, тип открытия (параллельная ветка; два последних считают при импорте) |
 | `composites_view` | несколько композитов подряд на одной ценовой шкале |
+| `invalidation_stats` | инвалидации гипотезы дня против базы, по периоду, убеждению, типу дня (`docs/invalidation_report_ES.md`) |
 
 **HVN-зоны**
 
