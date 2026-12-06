@@ -24,7 +24,7 @@
 
 ```bash
 pip install -r requirements.txt
-python -m pytest -q tests          # 48 тестов
+python -m pytest -q tests          # 49 тестов
 ```
 
 Все скрипты запускаются из корня: `python -m scripts.<имя> [аргументы]`. Результаты пишутся в `output/`
@@ -66,6 +66,7 @@ python -m pytest -q tests          # 48 тестов
 | `stage7_patterns`, `open_location_check`, `open_conviction_check` | статистика по торговым заметкам: место открытия, правило 80%, тип открытия (параллельная ветка; два последних считают при импорте) |
 | `composites_view` | несколько композитов подряд на одной ценовой шкале |
 | `invalidation_stats` | инвалидации гипотезы дня против базы, по периоду, убеждению, типу дня (`docs/invalidation_report_ES.md`) |
+| `invalidation_1m` | то же со стопом / целью и VWAP по минуткам; файл минуток — аргументом (в git его нет) |
 
 **HVN-зоны**
 

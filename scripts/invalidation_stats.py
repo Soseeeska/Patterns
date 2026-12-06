@@ -22,7 +22,8 @@ import pandas as pd
 from scripts.stage1_profiles import load_adjusted
 from tpo.data import ROOT, load_config
 from tpo.day_type import classify_days
-from tpo.invalidation import LETTERS, Day, Prev, all_events, context, mirror_day, outcome
+from tpo.invalidation import (LETTERS, Day, Prev, all_events, context, minute_vwap, mirror_day, outcome,
+                              stop_first_1m)
 
 R_SHARE = 0.2
 GAP_TICKS = 8
@@ -53,7 +54,9 @@ def day_arrays(g: pd.DataFrame) -> Day:
                g.close.to_numpy(float), g.volume.to_numpy(float))
 
 
-def build(instrument: str = "ES"):
+def build(instrument: str = "ES", m1: dict | None = None):
+    """m1 — {date: минутки дня (390 строк, цены приведены к back-adjust 30m)}: тогда события считаются только в
+    днях с минутками, VWAP — по минуткам, и добавляется стоп / цель по минуткам (stop1m)."""
     cfg = load_config(instrument=instrument)
     bars, daily, prof, _, tick = load_adjusted(instrument, cfg)
     d = classify_days(daily, prof, cfg, tick)
@@ -63,10 +66,15 @@ def build(instrument: str = "ES"):
     ev_rows, base_rows = [], []
     for i in range(1, len(d)):
         t, y = d.iloc[i], d.iloc[i - 1]
-        if np.isnan(t.avg):
+        if np.isnan(t.avg) or (m1 is not None and t.date not in m1):
             continue
         R = R_SHARE * t.avg
         day0 = day_arrays(per[t.date])
+        if m1 is not None:
+            g = m1[t.date]
+            mH, mL, mC, mV = (g[c].to_numpy(float) for c in ("high", "low", "close", "volume"))
+            day0.vw, day0.sd = minute_vwap(mH, mL, mC, mV)
+            day0.mH, day0.mL = mH, mL
         prev0 = Prev(y.high, y.low, y.vah, y.val, y.poc, y.close)
         for sign, (day, prev) in ((1, (day0, prev0)), (-1, mirror_day(day0, prev0))):
             n = len(day.C)
@@ -74,7 +82,9 @@ def build(instrument: str = "ES"):
             for k in range(n - 1):
                 o = outcome(day, k, day.C[k], R, np.full(n, np.inf))
                 base_rows.append({"k": k, "dist": o["dist"] / t.avg, "resumed": o["resumed"],
-                                  "stop": o["stop"], "close_beyond": o["close_beyond"]})
+                                  "stop": o["stop"], "close_beyond": o["close_beyond"],
+                                  "stop1m": (stop_first_1m(day.mH, day.mL, (k + 1) * 30, day.C[k], R)[0]
+                                             if day.mH is not None else np.nan)})
             re = t.re_direction
             re_hyp = {"up": "по гипотезе", "down": "против"}.get(re, "")
             if sign == -1:
@@ -86,19 +96,26 @@ def build(instrument: str = "ES"):
                 if e.k >= n - 1:
                     continue
                 o = outcome(day, e.k, e.price, R, e.reverse)
+                s1 = tie = np.nan
+                if day.mH is not None:
+                    start = (e.k + 1) * 30
+                    if e.kind == "gap_fill":         # касание уровня — внутри бара: с минуты после касания
+                        start = e.k * 30 + int(np.flatnonzero(day.mL[e.k * 30:] <= e.price)[0]) + 1
+                    s1, tie = stop_first_1m(day.mH, day.mL, start, e.price, R)
                 row = {"date": t.date, "dir": "лонг" if sign == 1 else "шорт", "kind": e.kind, "sub": e.sub,
                        "k": e.k, "period": LETTERS[e.k], "kb": KBUCKET[e.k], "price": sign * e.price,
                        "dist": o["dist"] / t.avg, **{x: o[x] for x in ("resumed", "stop", "close_beyond", "reversed",
                                                             "resumed_while_off", "resumed_after_rev")},
                        "target_hit": (bool(day.L[e.k + 1:].min() <= e.target) if not np.isnan(e.target) else np.nan),
+                       "stop1m": s1, "tie1m": tie,
                        "day_type": t.day_type, "post": post, **context(day, prev, e.k)}
                 ev_rows.append(row)
     ev, base = pd.DataFrame(ev_rows), pd.DataFrame(base_rows)
     for f in (ev, base):
         f["db"] = pd.cut(f.dist, DIST_BINS, labels=False)
-    bt = base.groupby(["k", "db"])[["resumed", "stop", "close_beyond"]].mean()
+    bt = base.groupby(["k", "db"])[["resumed", "stop", "close_beyond", "stop1m"]].mean()
     m = bt.reindex(pd.MultiIndex.from_arrays([ev.k, ev.db])).to_numpy()
-    ev["b_resumed"], ev["b_stop"], ev["b_close"] = m[:, 0], m[:, 1], m[:, 2]
+    ev["b_resumed"], ev["b_stop"], ev["b_close"], ev["b_stop1m"] = m[:, 0], m[:, 1], m[:, 2], m[:, 3]
     return ev, base, len(d)
 
 

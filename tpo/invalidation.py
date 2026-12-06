@@ -37,6 +37,10 @@ class Day:
     L: np.ndarray
     C: np.ndarray
     V: np.ndarray
+    vw: np.ndarray | None = None    # VWAP и σ на закрытии каждого 30m-бара, если посчитаны по минуткам
+    sd: np.ndarray | None = None
+    mH: np.ndarray | None = None    # минутки дня (High / Low), минута i — в 30m-баре i // 30
+    mL: np.ndarray | None = None
 
 
 @dataclass
@@ -61,12 +65,15 @@ class Event:
 
 
 def mirror_day(d: Day, p: Prev) -> tuple[Day, Prev]:
-    return (Day(-d.O, -d.L, -d.H, -d.C, d.V),
+    neg = lambda x: None if x is None else -x
+    return (Day(-d.O, -d.L, -d.H, -d.C, d.V, neg(d.vw), d.sd, neg(d.mL), neg(d.mH)),
             Prev(-p.low, -p.high, -p.val, -p.vah, -p.poc, -p.close))
 
 
 def vwap_bands(d: Day) -> tuple[np.ndarray, np.ndarray]:
-    """VWAP и σ на закрытии каждого бара по типичной цене 30m-баров (грубо)."""
+    """VWAP и σ на закрытии каждого 30m-бара: из минуток, если есть (d.vw), иначе грубо по 30m-барам."""
+    if d.vw is not None:
+        return d.vw, d.sd
     tp = (d.H + d.L + d.C) / 3
     v = np.maximum(d.V.astype(float), 1.0)
     cv = np.cumsum(v)
@@ -240,6 +247,30 @@ def outcome(d: Day, k: int, price: float, R: float, reverse: np.ndarray) -> dict
             # после обратной инвалидации старая сторона дала новый экстремум (rk < n-1)
             "resumed_after_rev": (bool(d.H[rk + 1:].max() > max(pre, d.H[:rk + 1].max()))
                                   if rk is not None and rk < n - 1 else np.nan)}
+
+
+def stop_first_1m(mH: np.ndarray, mL: np.ndarray, start: int, price: float, R: float) -> tuple[float, bool]:
+    """Лонг по price с минуты start: 1 — −R раньше +R, 0 — +R раньше, nan — ни то ни другое до конца RTH.
+    Стоп и цель в одной минуте — стоп (второе значение — была ли такая минута)."""
+    h, l = mH[start:], mL[start:]
+    dn = np.flatnonzero(l <= price - R)
+    up = np.flatnonzero(h >= price + R)
+    i_dn = dn[0] if len(dn) else np.inf
+    i_up = up[0] if len(up) else np.inf
+    if np.isinf(i_dn) and np.isinf(i_up):
+        return np.nan, False
+    return (1.0 if i_dn <= i_up else 0.0), bool(i_dn == i_up)
+
+
+def minute_vwap(mH, mL, mC, mV, per: int = 30) -> tuple[np.ndarray, np.ndarray]:
+    """VWAP и σ (по типичной цене минуток, вес — объём) на закрытии каждого 30m-бара."""
+    tp = (mH + mL + mC) / 3
+    v = np.maximum(mV.astype(float), 1.0)
+    cv = np.cumsum(v)
+    vw = np.cumsum(tp * v) / cv
+    sd = np.sqrt(np.maximum(np.cumsum(v * tp ** 2) / cv - vw ** 2, 0.0))
+    ends = np.arange(per - 1, len(mC), per)
+    return vw[ends], sd[ends]
 
 
 def context(d: Day, p: Prev, k: int) -> dict:

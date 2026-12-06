@@ -42,3 +42,12 @@ def test_outcome_resumed_and_stop():
     d = day(100, [105, 103, 106], [99, 100, 101], [104, 101, 105])
     o = outcome(d, 1, 101.0, 2.0, np.full(3, np.inf))
     assert o["resumed"] and o["stop"] == 0.0 and not o["close_beyond"]
+
+
+def test_stop_first_1m_order_and_tie():
+    from tpo.invalidation import stop_first_1m
+    mH = np.array([100.5, 101.0, 103.0]); mL = np.array([99.5, 97.5, 99.0])
+    assert stop_first_1m(mH, mL, 0, 100.0, 2.0) == (1.0, False)      # −2 во второй минуте раньше +2
+    assert stop_first_1m(np.array([102.0]), np.array([98.0]), 0, 100.0, 2.0) == (1.0, True)
+    s, t = stop_first_1m(mH, mL, 2, 100.0, 5.0)
+    assert np.isnan(s) and not t
