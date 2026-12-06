@@ -8,7 +8,7 @@ Neutral) против одностороннего (Normal Variation / Double Di
 Потом инвалидации (scripts/invalidation_stats.build) делятся по P(баланс) к моменту события: событие в C — прогноз
 на конец C, позже — на конец D; база — бары того же класса дней с тем же периодом и расстоянием до экстремума.
 
-Запуск:  python -m scripts.regime_cd [ES_X]
+Запуск:  python -m scripts.regime_cd [ES_X] [файл минуток — для раздела 8: сделка 2.5 п. по минуткам]
 Результат: output/<INSTR>_regime_cd.csv (прогнозы), output/<INSTR>_regime_cd.md
 """
 from __future__ import annotations
@@ -88,7 +88,8 @@ def pct(x):
     return round(100 * float(np.mean(x)), 1) if len(x) else np.nan
 
 
-def main(instrument: str = "ES_X") -> None:
+def main(instrument: str = "ES_X", m1_path: str | None = None) -> None:
+    """m1_path — файл минуток автора: тогда в разделе 7 ещё сделка 2.5 п. со стопом / целью по минуткам."""
     p = panel(instrument)
     out_dir = ROOT / "output"
     out_dir.mkdir(exist_ok=True)
@@ -167,7 +168,11 @@ def main(instrument: str = "ES_X") -> None:
                       "```", "\n".join("- " + x for x in lv)]
 
     # 6. инвалидации по P(баланс)
-    ev, base, _ = build(instrument)
+    m1 = None
+    if m1_path:
+        from scripts.invalidation_1m import check_and_adjust, load_1m
+        m1, _chk = check_and_adjust(load_1m(m1_path), instrument)
+    ev, base, _ = build(instrument, m1)
     pk = preds.set_index(["date", "k"]).p_bal
     th = preds[preds.k == 3].p_bal.quantile([1 / 3, 2 / 3]).to_numpy()
 
@@ -213,9 +218,12 @@ def main(instrument: str = "ES_X") -> None:
     e3, b3 = ev[ev.k >= 3].copy(), base[base.k >= 3].copy()
     e3["r"] = rule.reindex(e3.date).to_numpy()
     b3["r"] = rule.reindex(b3.date).to_numpy()
-    bt = b3.groupby(["r", "k", "db"])[["resumed", "stop"]].mean()
+    cols = ["resumed", "stop", "stop1r", "stop2r"]
+    bt = b3.groupby(["r", "k", "db"])[cols].mean()
     m = bt.reindex(pd.MultiIndex.from_arrays([e3.r, e3.k, e3.db])).to_numpy()
-    e3["rb_resumed"], e3["rb_stop"] = m[:, 0], m[:, 1]
+    for i, c in enumerate(cols):
+        e3["rb_" + c] = m[:, i]
+    m1_rows = []
     rows = []
     for kind in INV_NAMES:
         for r_, lab in ((True, "тренд по правилу"), (False, "нет")):
@@ -229,8 +237,25 @@ def main(instrument: str = "ES_X") -> None:
                                                        f"{pct(~g.resumed[g.date >= TEST_FROM])}",
                          "стоп до 2023 / 2023+": f"{pct(g.stop[g.date < TEST_FROM].dropna())} / "
                                                  f"{pct(g.stop[g.date >= TEST_FROM].dropna())}"})
+            if m1 is not None:
+                a, b_ = g[g.date < TEST_FROM], g[g.date >= TEST_FROM]
+                m1_rows.append({"инвалидация": kind, "к D": lab, "n": len(g),
+                                "2.5 / 2.5: стоп %": pct(g.stop1r.dropna()), "база %": pct(g.rb_stop1r.dropna()),
+                                "до 2023 / 2023+": f"{pct(a.stop1r.dropna())} / {pct(b_.stop1r.dropna())}",
+                                "2.5 / 5: стоп %": pct(g.stop2r.dropna()), "база % ": pct(g.rb_stop2r.dropna()),
+                                "до 2023 / 2023+ ": f"{pct(a.stop2r.dropna())} / {pct(b_.stop2r.dropna())}",
+                                "не решилось %": pct(g.stop1r.isna())})
     parts += ["\nИнвалидации с D и позже; база — бары дней того же класса с тем же периодом и расстоянием:\n",
               md(pd.DataFrame(rows))]
+    if m1_rows:
+        allr = e3.groupby("r")[["stop1r", "rb_stop1r", "stop2r", "rb_stop2r"]].mean().mul(100).round(1)
+        parts += ["\n## 8. Минутки: сделка в старую сторону от точки инвалидации, стоп 2.5 п. (с D)\n",
+                  "Цель 2.5 п. (1:1, безубыток при 50% стопов) или 5 п. (1:2, безубыток при 66.7%). Стоп и цель в одной "
+                  "минуте — стоп. База — любой бар дней того же класса с тем же периодом и расстоянием до экстремума.\n",
+                  md(pd.DataFrame(m1_rows)),
+                  "\nВсе типы вместе (тренд по правилу / нет): " + "; ".join(
+                      f"{'тренд' if r_ else 'нет'}: 1:1 {allr.loc[r_, 'stop1r']} / база {allr.loc[r_, 'rb_stop1r']}, "
+                      f"1:2 {allr.loc[r_, 'stop2r']} / база {allr.loc[r_, 'rb_stop2r']}" for r_ in allr.index)]
     text = "\n".join(parts) + "\n"
     (out_dir / f"{instrument}_regime_cd.md").write_text(text, encoding="utf-8")
     print(text)
