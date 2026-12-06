@@ -188,7 +188,8 @@ def plot_event(e, raw: pd.DataFrame, off: float, y, ibh, ibl, path, note: str) -
                 bbox=dict(boxstyle="round,pad=0.1", fc="white", ec="none", alpha=0.8))
     ax.axvspan(ex_x, ev_x + 0.5, color="#f5c242", alpha=0.18, zorder=0)
     ax.plot(ex_x, sh(e.ext), marker="v" if e.dir == "лонг" else "^", color="#e67e22", ms=11, zorder=5)
-    ax.annotate(f"экстремум старой стороны {hhmm(e.ext_min)}", (ex_x, sh(e.ext)), xytext=(10, -4 if e.dir == "лонг" else 2),
+    ax.annotate(f"{'High' if e.dir == 'лонг' else 'Low'} дня до инвалидации {hhmm(e.ext_min)} "
+                f"(сторона {'лонг' if e.dir == 'лонг' else 'шорт'}-гипотезы)", (ex_x, sh(e.ext)), xytext=(10, -4 if e.dir == "лонг" else 2),
                 textcoords="offset points", fontsize=8, color="#b9650f", va="top" if e.dir == "лонг" else "bottom")
     ax.axvline(ev_x + 0.5, color="#c0392b", lw=1.6)
     ax.plot(ev_x + 0.5, sh(e.price), marker="o", color="#c0392b", ms=8, zorder=6)
@@ -209,17 +210,20 @@ def plot_event(e, raw: pd.DataFrame, off: float, y, ibh, ibl, path, note: str) -
     ax.set_ylim(lo_v - pad, hi_v + pad)
     ax.set_ylabel("цена (график, CT)")
     conv = "шорт" if e.dir == "лонг" else "лонг"
-    ax.set_title(f"{e.date:%Y-%m-%d} · {RULES[e.kind]} · убеждение {conv} · {e.rule}", fontsize=12, loc="left",
+    hyp = "лонг" if e.dir == "лонг" else "шорт"
+    ax.set_title(f"{e.date:%Y-%m-%d} · гипотеза {hyp} → {RULES[e.kind]} отменяет её в {hhmm(e.ev_min + 1)} → "
+                 f"убеждение {conv} · {e.rule}", fontsize=11.5, loc="left",
                  pad=20)
     lvl2 = ("уровней вчера по ходу нет" if np.isnan(e.level2) else
             f"до уровня вчера {e.to_level2:.1f} п. — {'взят' if e.level2_hit else 'не взят'}")
-    txt = (f"от экстремума до инвалидации: {e.lag:.0f} мин, цена уже прошла против старой стороны {e.moved:.1f} п.\n"
+    txt = (f"от экстремума гипотезы до инвалидации: {e.lag:.0f} мин, цена уже прошла против гипотезы {e.moved:.1f} п.\n"
            f"из них подтверждение после касания уровня: {e.confirm:.0f} мин, за уровнем {e.past_key:.1f} п.\n"
            f"ход после инвалидации: {e.mfe_after:.1f} п.; до стопа 2.5 п.: {e.mfe_stop:.1f} п.; {lvl2}\n"
-           f"старая сторона: {'новый экстремум был' if e.resumed else 'мертва до конца дня'}\n{note}")
+           f"сторона гипотезы ({'лонг' if e.dir == 'лонг' else 'шорт'}): {'новый экстремум был — правило не сработало' if e.resumed else 'нового экстремума не было до конца дня'}\n{note}")
     fig.text(0.06, 0.015, txt, fontsize=9.5, va="bottom",
              bbox=dict(boxstyle="round", fc="#fafafa", ec="#ccc"))
-    fig.text(0.62, 0.015, "▲/▼ экстремум старой стороны · × касание ключевого уровня\n● инвалидация (вход по убеждению)\n"
+    fig.text(0.62, 0.015, "гипотеза — сторона, которую правило отменяет; убеждение — сторона после\n"
+             "▲/▼ экстремум дня со стороны гипотезы · × касание ключевого уровня\n● инвалидация гипотезы\n"
              "жёлтое — время от экстремума до инвалидации\nзелёная — следующий уровень вчера по ходу убеждения\nцены — график (без склейки роллов), CT",
              fontsize=8.5, va="bottom", color="#555")
     ax.grid(axis="y", color="#f0f0f0")
