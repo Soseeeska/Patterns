@@ -1,264 +1,359 @@
-"""Тейл IB и возврат в него: продолжаем ли лонг (шорт) и где держать инвалидацию.
+"""Тейл A (инициатива на открытии) и заход в него периодом C / D …: продолжаем ли лонг (шорт).
 
-Сетап (лонг, шорт — зеркально):
-  * B обновил High периода A (B.high > A.high);
-  * у IB есть покупательский тейл: single prints внизу IB — от Low IB до второго
-    по высоте Low из A и B (тейл A — B.low > A.low; тейл B — B ушёл ниже A и
-    развернулся вверх); длина ≥ tpo.tail_min_rows строк;
-  * однонаправленное убеждение: в лонг-сценарии считаются только обновления High;
-    обновление Low IB (прокол тейла) — инвалидация сценария.
-
-Событие «возврат в тейл»: первый период X ≥ C, чей Low зашёл в single prints
-(Low ≤ верх тейла − 1 тик). Вход — лимит на первой строке тейла, стоп — 1 тик под
-Low IB. Разрез по тому, что было до захода:
-  * «без обновления» — после IB ни один период не обновил High дня;
-  * «обновили раньше» — High обновлял период из C..X−1, X пришёл в тейл без обновления;
-  * «тот же» — X сам обновил High и дошёл до тейла; порядок внутри 30m-бара не виден,
-    поэтому по close бара: в нижней половине — «экстр.→тейл» (скорее сначала High),
-    в верхней — «тейл→экстр.» (скорее отбились от тейла и обновили High в том же периоде).
-Исходы до конца дня:
-  * тейл цел — Low IB не пробит до закрытия;
-  * новый High — после X цена выше максимума дня на момент X;
-  * High раньше стопа — новый High случился раньше, чем пробит Low IB
-    (если оба в одном периоде — считается стопом);
-  * R — результат в единицах риска (вход − стоп) при цели «максимум дня на момент X»,
-    без цели и стопа — выход по close дня.
-
-Инвалидация (все дни с сетапом, позиция с открытия C):
-  * под тейлом — Low IB;
-  * под последним обновившим — Low последнего периода, обновившего High (сначала B);
-  * под прошлым периодом (OTF) — Low предыдущего завершённого периода.
-Для каждого варианта: как часто стоп выбивает, и сколько из выбитых потом всё равно
-дали новый High (ложная инвалидация); средний результат до close дня в пунктах.
+Сетап (лонг; шорт — зеркально, тейл сверху):
+  * тейл A — single prints периода A под Low B: B.low − A.low ≥ ib_tail.min_tail_points;
+  * B обновил High A (B.high > A.high);
+  * однонаправленное убеждение: в лонг-сценарии считаются обновления High; пробой Low A
+    (тейла) — инвалидация.
+Событие: первый период X ≥ C, чей Low зашёл в тейл (Low ≤ Low B − 1 тик), но не прошил
+его насквозь (Low X ≥ Low A). Главный случай — X = C и C в этом же периоде обновил High дня
+(порядок внутри периода не важен). Для сравнения — X без обновления High, X = D, E, ….
+После события (с периода X+1) до конца дня:
+  * новый High — выше максимума дня на конец X;
+  * тейл пробит — Low ниже Low A;
+  * что раньше — новый High или пробой тейла (оба в одном периоде — считается пробоем);
+  * по периодам: обновил ли период High дня, Low прошлого периода, пробил ли тейл.
+Тейл сверху: на конец периода j single prints над вторым по высоте High ≥ min_top_tail_points,
+и их оставил уже завершённый период (следующие периоды туда не вернулись). Считается без
+подглядывания: состояние на конец j → что дальше.
+Инвалидация после события C (вход по open D, выход по стопу или close дня): под Low A,
+под Low C (внутри тейла), под Low каждого следующего периода, обновившего High.
 
 Запуск:  python -m scripts.ib_tail_return [ES]
-Результат: output/<INSTR>_ib_tail_return.csv (события), таблицы — в stdout.
+Результат: output/<INSTR>_ib_tail_return.csv (события), output/<INSTR>_ib_tail_tpo_<N>.png
+(TPO-примеры: заход C / D в тейл), таблицы — в stdout.
 """
 from __future__ import annotations
 
 import sys
 
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
+from scripts.prev_day_rejections_tpo import draw_prints
 from scripts.stage1_profiles import load_adjusted
+from scripts.top_zones_plot import INK, MUTED, SURFACE
 from tpo.data import ROOT, load_config
 from tpo.day_context import LETTERS, open_location
 
-BUFFERS = (0, 1, 2, 4)                       # запас стопа под Low IB, пункты
-OPEN_LONG = {"ниже Low": "вне диапазона против", "Low–VAL": "ниже value в диапазоне", "внутри VA": "внутри value",
-             "VAH–High": "выше value в диапазоне", "выше High": "вне диапазона по ходу"}
+OPEN_LONG = {"ниже Low": "вне диапазона против", "Low–VAL": "вне value в диапазоне (против)",
+             "внутри VA": "внутри value", "VAH–High": "вне value в диапазоне (по ходу)",
+             "выше High": "вне диапазона по ходу"}
+TAIL = "#1baf7a"
 
 
-def mirror(o, h, l, c, y):
-    """Шорт как лонг на перевёрнутой цене."""
-    yy = pd.Series({"high": -y.low, "low": -y.high, "vah": -y.val, "val": -y.vah, "poc": -y.poc})
-    return -o, -l, -h, -c, yy
+def top_tail(H, j, min_top):
+    """Тейл сверху на конец периода j: (владелец или None, длина)."""
+    h = H[:j + 1]
+    own = int(np.argmax(h))
+    ln = h[own] - np.delete(h, own).max()
+    if ln >= min_top - 1e-9 and own < j:
+        return own, ln
+    return None, ln
 
 
-def events_for_day(O, H, L, C, y, tick, min_tail):
-    """Возвращает (событие возврата или None, строки инвалидации) для одного направления."""
-    if not H[1] > H[0]:
-        return None, None
-    ibl, top = min(L[0], L[1]), max(L[0], L[1])
-    tail = top - ibl
-    if tail < min_tail - 1e-9:
-        return None, None
-    src = "A" if L[1] > L[0] else "B"
+def day_record(O, H, L, C, y, tick, min_tail, min_top):
+    """Сетап и событие для одного направления (цены уже «лонговые»)."""
+    if not (H[1] > H[0] and L[1] - L[0] >= min_tail - 1e-9):
+        return None
     n = len(H)
-    base = {"tail_src": src, "tail_pts": tail, "open_cat": OPEN_LONG[open_location(O[0], y)]}
-
-    # --- инвалидация с открытия C ---
-    inv = {}
-    entry = O[2]
-    for name in ("tail", "tail_then_up", "last_up", "otf"):
-        # tail_then_up: стоп под тейлом, после обновления High периодом C+ — под Low этого периода;
-        # last_up / otf: с самого начала под B (B первым обновил High, он же прошлый период)
-        stop = ibl if name in ("tail", "tail_then_up") else L[1]
-        hi = H[:2].max()
-        out = None
-        for j in range(2, n):
-            if L[j] < stop:                       # стоп выбит в период j
-                later_hi = H[j + 1:].max() if j + 1 < n else -np.inf
-                out = {"hit": True, "hit_k": j, "pnl": stop - tick - entry, "moved": bool(stop > ibl),
-                       "false": bool(later_hi > max(hi, H[j])),
-                       "tail_ok_after": bool(L[j:].min() >= ibl)}
-                break
-            if H[j] > hi:
-                hi = H[j]
-                if name in ("last_up", "tail_then_up"):
-                    stop = max(stop, L[j])
-            if name == "otf":
-                stop = max(stop, L[j])
-        if out is None:
-            out = {"hit": False, "hit_k": -1, "pnl": C[-1] - entry, "false": False, "tail_ok_after": True,
-                   "moved": False}
-        inv[name] = out
-
-    # --- возврат в тейл ---
+    ibl, top = L[0], L[1]
+    r = {"tail_pts": top - ibl, "ibl": ibl, "top": top,
+         "open_cat": OPEN_LONG[open_location(O[0], y)], "X": None}
     X = next((j for j in range(2, n) if L[j] <= top - tick), None)
     if X is None:
-        return None, (base, inv)
-    hmax_before = H[:X].max()
-    new_before = any(H[j] > H[:j].max() for j in range(2, X))
-    n_up = sum(H[j] > H[:j].max() for j in range(2, X))
-    same = H[X] > hmax_before
-    # в том же периоде порядок не виден; close в верхней половине бара — скорее тейл → High,
-    # в нижней — скорее High → тейл
-    upper = C[X] - L[X] >= 0.5 * (H[X] - L[X])
-    pre = (("тот же: тейл→экстр." if upper else "тот же: экстр.→тейл") if same
-           else ("обновили раньше" if new_before else "без обновления"))
-    otf = all(L[j] >= L[j - 1] for j in range(2, X))   # однонаправленно до захода
-    E, S = top - tick, ibl - tick
-    T = max(hmax_before, H[X])
-    R = E - S
-    res, pnl = "открыта", C[-1] - E
-    for j in range(X, n):
+        return r
+    r.update(X=X, through=bool(L[X] < ibl))
+    hb = H[:X].max()
+    upd = bool(H[X] > hb)
+    T = max(hb, H[X])
+    r.update(upd=upd, prior_upd=any(H[j] > H[:j].max() for j in range(2, X)), T=T,
+             ext_top=H[X] - hb if upd else 0.0, cover=min((top - L[X]) / (top - ibl), 1.0),
+             close_upper=bool(C[X] - L[X] >= 0.5 * (H[X] - L[X])))
+    # исход после X
+    first, k_first = "ни то, ни другое", -1
+    for j in range(X + 1, n):
         if L[j] < ibl:
-            res, pnl = "стоп", S - E
+            first, k_first = "пробой тейла", j
             break
-        if j > X and H[j] > T:
-            res, pnl = "цель", T - E
+        if H[j] > T:
+            first, k_first = "новый High", j
             break
-    after = H[X + 1:].max() if X + 1 < n else -np.inf
-    buf = {}
-    for b in BUFFERS:                         # стоп ниже Low IB на b пунктов
-        sb, rb = ibl - b - tick, "открыта"
-        pb = C[-1] - E
-        for j in range(X, n):
-            if L[j] < ibl - b:
-                rb, pb = "стоп", sb - E
-                break
-            if j > X and H[j] > T:
-                rb, pb = "цель", T - E
-                break
-        buf[f"stop_{b:g}"], buf[f"first_{b:g}"], buf[f"R_{b:g}"] = rb == "стоп", rb == "цель", pb / (E - sb)
-    ev = dict(base, **buf, X=LETTERS[X], k=X, pre=pre, n_up=n_up, otf=otf,
-              depth=(E - L[X:].min()) / tail if tail > 0 else np.nan,
-              tail_ok=bool(L[X:].min() >= ibl), new_high=bool(after > T),
-              target_first=res == "цель", res=res, R=pnl / R, pnl=pnl,
-              close_above=bool(C[-1] > E))
-    return ev, (base, inv)
-
-
-def cfg_min_tail_pts(instrument):
-    """Тейл для таблиц — как серая зона single prints (day_context.grey_min_ticks)."""
-    cfg = load_config(instrument=instrument)
-    return cfg["day_context"]["grey_min_ticks"] * cfg["data"]["instruments"][instrument]["tick_size"]
+    r.update(first=first, k_first=k_first,
+             new_high=bool(X + 1 < n and H[X + 1:].max() > T),
+             tail_ok=bool(L[X:].min() >= ibl),
+             close_vs_entry=C[-1] - (top - tick))
+    # по периодам после X
+    for j in range(X + 1, n):
+        r[f"p{j}_hi"] = bool(H[j] > H[:j].max())
+        r[f"p{j}_prevlow"] = bool(L[j] < L[j - 1])
+        r[f"p{j}_brk"] = bool(L[j] < ibl and L[X:j].min() >= ibl)
+        r[f"p{j}_cum_hi"] = bool(H[X + 1:j + 1].max() > T)
+        r[f"p{j}_cum_brk"] = bool(L[X:j + 1].min() < ibl)
+    # состояния «тейл сверху» на конец j, пока тейл A цел
+    st = []
+    for j in range(X + 1, n - 1):
+        if L[X:j + 1].min() < ibl:
+            break
+        own, ln = top_tail(H, j, min_top)
+        st.append({"j": j, "top_owner": own, "top_len": ln,
+                   "later_hi": bool(H[j + 1:].max() > H[:j + 1].max()),
+                   "later_brk": bool(L[j + 1:].min() < ibl)})
+    r["states"] = st
+    # инвалидация после события C: вход по open D
+    if X == 2 and upd:
+        E = O[3]
+        for name in ("A", "C", "trail"):
+            stop = ibl if name == "A" else L[2]
+            hi, res = H[:3].max(), None
+            for j in range(3, n):
+                if L[j] < stop:
+                    res = {"hit": True, "pnl": stop - tick - E,
+                           "after_hi": bool(j + 1 < n and H[j + 1:].max() > max(hi, H[j])),
+                           "tail_ok": bool(L[j:].min() >= ibl)}
+                    break
+                if H[j] > hi:
+                    hi = H[j]
+                    if name == "trail":
+                        stop = max(stop, L[j])
+            res = res or {"hit": False, "pnl": C[-1] - E, "after_hi": False, "tail_ok": True}
+            r.update({f"inv_{name}_{k}": v for k, v in res.items()})
+    return r
 
 
 def run(instrument="ES"):
     cfg = load_config(instrument=instrument)
     bars, daily, _, _, tick = load_adjusted(instrument, cfg)
-    min_tail = cfg["tpo"]["tail_min_rows"] * cfg["tpo"]["price_row_ticks"] * tick
+    c = cfg["ib_tail"]
     exp = cfg["data"]["expected_periods_per_day"]
     d = daily.sort_values("date").reset_index(drop=True)
     by_day = {k: g.sort_values("period") for k, g in bars.groupby("date")}
     split = pd.Timestamp(cfg["day_context"]["split_date"])
-    evs, invs, n_days = [], [], 0
+    recs, n_days = [], 0
     for i in range(1, len(d)):
         y, t = d.iloc[i - 1], d.iloc[i]
         if t.short_day or y.short_day or len(by_day[t.date]) != exp:
             continue
         n_days += 1
         g = by_day[t.date]
-        o, h, l, c = (g[x].to_numpy(float) for x in ("open", "high", "low", "close"))
-        for side in ("лонг", "шорт"):
-            args = (o, h, l, c, y) if side == "лонг" else mirror(o, h, l, c, y)
-            ev, inv = events_for_day(*args[:4], args[4], tick, min_tail)
-            per = "до 2025" if t.date < split else "2025–2026"
-            if ev:
-                evs.append(dict(ev, date=t.date, side=side, per=per))
-            if inv:
-                base, rows = inv
-                for name, r in rows.items():
-                    invs.append(dict(base, **r, how=name, date=t.date, side=side, per=per))
-    return pd.DataFrame(evs), pd.DataFrame(invs), n_days
+        o, h, l, cl = (g[x].to_numpy(float) for x in ("open", "high", "low", "close"))
+        for side, s in (("лонг", 1), ("шорт", -1)):
+            if s == 1:
+                args = (o, h, l, cl, y)
+            else:
+                yy = pd.Series({"high": -y.low, "low": -y.high, "vah": -y.val, "val": -y.vah, "poc": -y.poc})
+                args = (-o, -l, -h, -cl, yy)
+            r = day_record(*args, tick, c["min_tail_points"], c["min_top_tail_points"])
+            if r:
+                recs.append(dict(r, date=t.date, side=side, sign=s,
+                                 per="до 2025" if t.date < split else "2025–2026"))
+    return pd.DataFrame(recs), n_days, bars, cfg, tick
 
 
 def pct(s):
+    s = pd.Series(s, dtype=float)
     return f"{100 * s.mean():.1f}" if len(s) else "—"
 
 
-def summary(g):
-    return pd.Series({"n": len(g), "тейл цел %": pct(g.tail_ok), "новый экстр. %": pct(g.new_high),
-                      "экстр. раньше стопа %": pct(g.target_first), "стоп %": pct(g.res == "стоп"),
-                      "close лучше входа %": pct(g.close_above), "ср. R": f"{g.R.mean():+.2f}"})
+def outcome(g):
+    return pd.Series({"n": len(g), "новый High %": pct(g.new_high), "тейл цел %": pct(g.tail_ok),
+                      "High раньше пробоя %": pct(g["first"] == "новый High"),
+                      "пробой раньше High %": pct(g["first"] == "пробой тейла"),
+                      "close выше входа %": pct(g.close_vs_entry > 0)})
 
 
-def show(df, keys, title, min_n=15):
+def table(df, keys, title, min_n=8):
     print(f"\n{title}")
-    t = df.groupby(keys, sort=True, observed=True).apply(summary, include_groups=False)
-    t = t[t.n >= min_n] if min_n else t
-    print(t.to_string())
+    t = df.groupby(keys, sort=True, observed=True).apply(outcome, include_groups=False)
+    print(t[t.n >= min_n].to_string() if len(t) else "—")
+
+
+def grp_x(k):
+    return LETTERS[k] if k <= 4 else ("F–H" if k <= 7 else "I–L")
+
+
+def per_period(e, X):
+    rows = []
+    for j in range(X + 1, 13):
+        rows.append({"период": LETTERS[j], "обновил High %": pct(e[f"p{j}_hi"]),
+                     "обновил Low прошлого %": pct(e[f"p{j}_prevlow"]),
+                     "пробил тейл в этом периоде %": pct(e[f"p{j}_brk"]),
+                     "новый High к концу периода %": pct(e[f"p{j}_cum_hi"]),
+                     "тейл пробит к концу периода %": pct(e[f"p{j}_cum_brk"])})
+    return pd.DataFrame(rows).set_index("период")
+
+
+def states(e):
+    st = [dict(s, date=r.date) for _, r in e.iterrows() for s in r.states]
+    st = pd.DataFrame(st)
+    if st.empty:
+        return st
+    st["сверху"] = [("тейл " + LETTERS[int(o)]) if pd.notna(o) else "нет" for o in st.top_owner]
+    st["сверху_да"] = np.where(st.top_owner.notna(), "есть тейл сверху", "нет тейла сверху")
+    st["момент"] = pd.Categorical(np.where(st.j <= 5, "D–F", np.where(st.j <= 8, "G–I", "J–L")),
+                                  ["D–F", "G–I", "J–L"], ordered=True)
+    return st
+
+
+def st_table(st, keys, title, min_n=10):
+    print(f"\n{title}")
+    t = st.groupby(keys, sort=True, observed=True).apply(lambda g: pd.Series({
+        "строк": len(g), "дней": g.date.nunique(), "дальше новый High %": pct(g.later_hi),
+        "дальше пробой тейла %": pct(g.later_brk)}), include_groups=False)
+    print(t[t["строк"] >= min_n].to_string())
+
+
+def invalidation(e):
+    rows = []
+    for name, lab in (("A", "под Low A (тейл)"), ("C", "под Low C (внутри тейла)"),
+                      ("trail", "под Low C → под каждый период, обновивший High")):
+        h = e[f"inv_{name}_hit"].astype(bool)
+        hit = e[h]
+        rows.append({"стоп": lab, "n": len(e), "выбило %": pct(h),
+                     "из выбитых потом новый High %": pct(hit[f"inv_{name}_after_hi"].astype(bool)),
+                     "из выбитых тейл A цел %": pct(hit[f"inv_{name}_tail_ok"].astype(bool)),
+                     "ср. пунктов": f"{e[f'inv_{name}_pnl'].mean():+.2f}",
+                     "медиана": f"{e[f'inv_{name}_pnl'].median():+.2f}",
+                     "плюсовых %": pct(e[f"inv_{name}_pnl"] > 0)})
+    return pd.DataFrame(rows).set_index("стоп")
+
+
+def pick_examples(ev, n):
+    """Заход C / D в тейл (значит, обновил Low прошлого периода): разные исходы и стороны, свежие даты."""
+    pool = ev[ev.X.isin([2, 3]) & ~ev.through].sort_values("date", ascending=False)
+    want = [(2, True, "новый High", 3), (2, True, "пробой тейла", 3),
+            (3, None, "новый High", 2), (3, None, "пробой тейла", 2)]
+    out, used = [], set()
+    for x, upd, first, q in want:
+        p = pool[(pool.X == x) & (pool["first"] == first)]
+        if upd is not None:
+            p = p[p.upd == upd]
+        sides = ["лонг", "шорт"] * q
+        for side in sides:
+            if q == 0:
+                break
+            cand = p[(p.side == side) & ~p.date.isin(used)]
+            if len(cand):
+                out.append(cand.iloc[0])
+                used.add(cand.iloc[0].date)
+                q -= 1
+    return out[:n]
+
+
+def plot_examples(ex, bars, instrument):
+    out = ROOT / "output"
+    paths = []
+    for i, r in enumerate(ex, 1):
+        g = bars[bars.date == r.date].sort_values("period")
+        s, X = int(r.sign), int(r.X)
+        lo, hi = g.low.min() - 2, g.high.max() + 2
+        R = 0.5 if hi - lo <= 45 else (1.0 if hi - lo <= 110 else 1.5)
+        fig, ax = plt.subplots(figsize=(10, max(6.5, (hi - lo) / R * 0.17)))
+        fig.patch.set_facecolor(SURFACE)
+        right = draw_prints(ax, g, 0, R, X) + 1
+        t_lo, t_hi = sorted((s * r.ibl, s * r.top))
+        ext = "High" if s == 1 else "Low"
+        ax.axhspan(t_lo, t_hi, color=TAIL, alpha=0.16, lw=0, zorder=1)
+        inv, T = s * r.ibl, s * r["T"]
+        ax.hlines(inv, -1, right, color=TAIL, lw=1.4, zorder=2)
+        ax.hlines(T, -1, right, color=MUTED, lw=0.9, ls="--", zorder=2)
+        ax.annotate(f"{'Low' if s == 1 else 'High'} A — инвалидация {inv:.2f}", (right, inv),
+                    xytext=(right + 0.6, inv), fontsize=9, color=TAIL, va="center", annotation_clip=False)
+        mid = (t_lo + t_hi) / 2
+        ax.annotate(f"тейл A {t_hi - t_lo:.2f} п.", (right, mid), xytext=(right + 0.6, mid + s * 2.2 * R),
+                    fontsize=9, color=TAIL, va="center", annotation_clip=False)
+        ax.annotate(f"{ext} дня на конец {LETTERS[X]} {T:.2f}", (right, T), xytext=(right + 0.6, T),
+                    fontsize=9, color=MUTED, va="center", annotation_clip=False)
+        side = "лонг (тейл A снизу)" if s == 1 else "шорт (тейл A сверху)"
+        if r.upd:
+            cond = f"{LETTERS[X]} обновил {ext} дня и зашёл в тейл"
+        else:
+            cond = f"{LETTERS[X]} зашёл в тейл без обновления {ext}" + \
+                   (f" ({ext} обновлял C)" if r.prior_upd else "")
+        res = {"новый High": f"дальше новый {ext} раньше пробоя тейла",
+               "пробой тейла": f"дальше тейл пробит раньше нового {ext}",
+               "ни то, ни другое": f"до конца дня ни нового {ext}, ни пробоя"}[r["first"]]
+        when = f" ({LETTERS[int(r.k_first)]})" if r.k_first >= 0 else ""
+        ax.set_title(f"{r.date:%d.%m.%Y} · {side}\n{cond}; {res}{when} · строка {R:g} п.",
+                     fontsize=10.5, loc="left", color=INK)
+        ax.set_xlim(-1.5, right + 13)
+        ax.set_ylim(lo, hi)
+        ax.set_xticks([])
+        ax.set_facecolor(SURFACE)
+        ax.grid(axis="y", color="#ecebe7", lw=0.5)
+        ax.tick_params(axis="y", labelsize=8.5, colors=MUTED)
+        for sp in ("top", "right", "bottom"):
+            ax.spines[sp].set_visible(False)
+        ax.spines["left"].set_color("#c9c8c2")
+        fig.text(0.01, 0.005, f"RTH TPO: A = 08:30 … M = 14:30 CT. Красные буквы — период {LETTERS[X]}, "
+                 "зелёная полоса — тейл A, пунктир — экстремум дня на момент захода. Цены back-adjusted (ESZ6).",
+                 fontsize=8, color=MUTED)
+        fig.tight_layout(rect=(0, 0.015, 1, 1))
+        path = out / f"{instrument}_ib_tail_tpo_{i}.png"
+        fig.savefig(path, dpi=130, facecolor=SURFACE)
+        plt.close(fig)
+        paths.append(path)
+    return paths
 
 
 def main(instrument="ES"):
-    pd.set_option("display.width", 200)
-    ev, inv, n_days = run(instrument)
+    pd.set_option("display.width", 220)
+    df, n_days, bars, cfg, _ = run(instrument)
+    c = cfg["ib_tail"]
     out = ROOT / "output"
     out.mkdir(exist_ok=True)
-    ev.to_csv(out / f"{instrument}_ib_tail_return.csv", index=False)
-    min_pts = cfg_min_tail_pts(instrument)
-    ev["tail_b"] = pd.cut(ev.tail_pts, [0, 2, 4, 8, 1e9], right=False,
-                          labels=["< 2 п.", "2–4 п.", "4–8 п.", "≥ 8 п."])
-    ev_all = ev
-    ev = ev[ev.tail_pts >= min_pts].copy()
-    inv = inv[inv.tail_pts >= min_pts]
-    setups = inv[inv.how == "tail"]
-    print(f"Дней: {n_days}. Сетап (B обновил экстремум A, тейл IB): лонг {int((setups.side == 'лонг').sum())},"
-          f" шорт {int((setups.side == 'шорт').sum())}. Возвратов в тейл: лонг {int((ev.side == 'лонг').sum())},"
-          f" шорт {int((ev.side == 'шорт').sum())}. Тейл ≥ {min_pts:g} п. (короче — только в разрезе по длине).")
-    order_pre = ["без обновления", "обновили раньше", "тот же: экстр.→тейл", "тот же: тейл→экстр."]
-    ev["pre"] = pd.Categorical(ev.pre, order_pre, ordered=True)
-    ev_all["tail_b"] = ev_all.tail_b.cat.as_ordered()
-    ev["Xg"] = pd.Categorical(np.where(ev.k >= 6, "G–L", np.where(ev.k >= 4, "E–F", ev.X)),
-                              ["C", "D", "E–F", "G–L"], ordered=True)
-    ev = ev.sort_values(["side", "k"])
+    ev = df[df.X.notna()].copy()
+    ev["X"] = ev.X.astype(int)
+    ev["through"] = ev.through.astype(bool)
+    ev["upd"] = ev.upd.astype(bool)
+    ev.drop(columns=["states"]).to_csv(out / f"{instrument}_ib_tail_return.csv", index=False)
+    print(f"Дней: {n_days}. Тейл A ≥ {c['min_tail_points']:g} п. и B обновил экстремум A: "
+          f"лонг {int((df.side == 'лонг').sum())}, шорт {int((df.side == 'шорт').sum())}.")
     for side in ("лонг", "шорт"):
-        e = ev[ev.side == side]
+        d_all, e_all = df[df.side == side], ev[ev.side == side]
+        e = e_all[~e_all.through].copy()
+        e["кто"] = pd.Categorical(e.X.map(grp_x), ["C", "D", "E", "F–H", "I–L"], ordered=True)
+        e["High в X"] = np.where(e.upd, "обновил", "не обновлял")
         print(f"\n================ {side.upper()} ================"
-              + ("  (зеркально: High → Low, тейл сверху)" if side == "шорт" else ""))
-        show(ev_all[ev_all.side == side], ["tail_b"], "Длина тейла (все тейлы)", 0)
-        show(e, ["pre"], "Возврат в тейл: что было до захода", 0)
-        show(e, ["Xg", "pre"], "Возврат в тейл: период захода × обновление до захода", 10)
-        show(e, ["tail_src", "pre"], "Чей тейл (A — B выше A; B — B ушёл за A и развернулся)", 10)
-        show(e[e.k >= 3], ["otf", "pre"], "Заход в D и позже: однонаправленно ли шли периоды C..X−1 до захода", 10)
-        show(e, ["open_cat"], "Место открытия к вчерашнему профилю («по ходу» — выше для лонга, ниже для шорта)", 10)
-        show(e, ["per", "pre"], "Устойчивость: до 2025 / 2025–2026", 10)
-        w = e[e.new_high]
-        dep = w.depth.quantile([0.5, 0.75, 0.9])
-        print(f"\nГлубина захода в тейл у сделок, давших новый экстремум (доля тейла от верха): "
-              f"медиана {dep[0.5]:.2f}, 75% {dep[0.75]:.2f}, 90% {dep[0.9]:.2f}; "
-              f"прокол Low IB и всё равно новый экстремум — {pct(e.new_high & ~e.tail_ok)}% всех заходов")
-
-        print("\nЗапас стопа под Low IB (возвраты в тейл; цель — экстремум дня на момент захода)")
-        print(pd.DataFrame([{"запас, п.": b, "стоп %": pct(e[f"stop_{b:g}"]),
-                             "экстр. раньше стопа %": pct(e[f"first_{b:g}"]),
-                             "ср. R": f"{e[f'R_{b:g}'].mean():+.2f}"} for b in BUFFERS]).set_index("запас, п.").to_string())
-
-        s = inv[inv.side == side]
-        print("\nИнвалидация с открытия C (все дни с сетапом), выход по close дня или по стопу")
-        rows = []
-        for how, name in (("tail", "под тейлом (Low IB)"),
-                          ("tail_then_up", "под тейлом → под обновившим High (C+)"),
-                          ("last_up", "под B → под обновившим High"),
-                          ("otf", "под прошлым периодом (OTF)")):
-            g = s[s.how == how]
-            hit = g[g.hit]
-            rows.append({"стоп": name, "n": len(g), "выбило %": pct(g.hit),
-                         "из выбитых потом новый экстр. %": pct(hit["false"]),
-                         "из выбитых тейл цел до конца %": pct(hit.tail_ok_after),
-                         "ср. пунктов": f"{g.pnl.mean():+.2f}", "медиана": f"{g.pnl.median():+.2f}",
-                         "доля плюсовых %": pct(g.pnl > 0)})
-        print(pd.DataFrame(rows).set_index("стоп").to_string())
-        lu = s[(s.how == "tail_then_up") & s.hit & s.moved].copy()
-        lu["когда"] = pd.Categorical(np.where(lu.hit_k >= 6, "G–L", np.where(lu.hit_k >= 4, "E–F",
-                                     [LETTERS[k] for k in lu.hit_k])), ["C", "D", "E–F", "G–L"], ordered=True)
-        print("\nПодтянутый стоп «под обновившим High» (уже выше тейла) выбит — в каком периоде и что дальше")
-        print(lu.groupby("когда", observed=True).apply(lambda g: pd.Series({
-            "n": len(g), "потом новый экстр. %": pct(g["false"]), "тейл цел %": pct(g.tail_ok_after)}),
-            include_groups=False).to_string())
+              + ("  (зеркально: High → Low, тейл A сверху)" if side == "шорт" else ""))
+        print(f"Сетапов {len(d_all)}; в тейл не заходили {int(d_all.X.isna().sum())}; "
+              f"первый заход прошил тейл насквозь {int(e_all.through.sum())} (исключены); событий {len(e)}.")
+        table(e, ["кто", "High в X"], "Первый заход в тейл: какой период × обновил ли он High в том же периоде")
+        table(e[e.X == 2], ["High в X", "per"], "Заход C: устойчивость до 2025 / 2025–2026")
+        ec = e[(e.X == 2) & e.upd]
+        ec2 = ec.assign(**{"C над IB": np.where(ec.ext_top >= c["min_top_tail_points"],
+                                                 "≥ 3 п. (сверху принты C)", "< 3 п."),
+                           "перекрыл тейл": np.where(ec.cover >= 0.5, "≥ половины", "< половины"),
+                           "close C": np.where(ec.close_upper, "в верхней половине", "в нижней половине")})
+        table(ec2, ["C над IB"], "C обновил High и зашёл в тейл: насколько C вышел над IB")
+        table(ec2, ["перекрыл тейл"], "… насколько C перекрыл тейл")
+        table(ec2, ["close C"], "… где закрылся C")
+        table(ec2, ["open_cat"], "… место открытия к вчерашнему профилю")
+        print(f"\nC обновил High и зашёл в тейл (n = {len(ec)}): что делает каждый следующий период")
+        print(per_period(ec, 2).to_string())
+        en = e[(e.X == 2) & ~e.upd]
+        print(f"\nДля сравнения: C зашёл в тейл без обновления High (n = {len(en)})")
+        print(per_period(en, 2).to_string())
+        st_c, st_n = states(ec), states(en)
+        st_table(st_c, ["сверху_да"], "C обновил High и зашёл в тейл → на конец периода j (тейл A ещё цел): "
+                 "есть ли тейл сверху")
+        st_table(st_c, ["момент", "сверху_да"], "… то же по моменту")
+        st_table(st_c, ["сверху"], "… чей тейл сверху")
+        st_table(st_n, ["сверху_да"], "C зашёл в тейл без обновления High → есть ли тейл сверху")
+        st_table(st_n, ["сверху"], "… чей тейл сверху")
+        st_table(states(e), ["сверху"], "Все первые заходы в тейл (любой период) → чей тейл сверху на конец периода")
+        print("\nИнвалидация после «C обновил High и зашёл в тейл»: вход по open D, выход по стопу или close дня")
+        print(invalidation(ec).to_string())
+    ex = pick_examples(ev, c["n_examples"])
+    paths = plot_examples(ex, bars, instrument)
+    print("\nПримеры TPO:")
+    for p, r in zip(paths, ex):
+        print(f"  {p.name}: {r.date:%Y-%m-%d} {r.side}, заход {LETTERS[int(r.X)]}, "
+              f"{'обновил' if r.upd else 'без обновления'}, {r['first']}")
 
 
 if __name__ == "__main__":

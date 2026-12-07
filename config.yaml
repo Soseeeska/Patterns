@@ -124,6 +124,11 @@ zone_align:                        # подгонка границ первор�
   map_check_steps: [0, 1, 2, 3, 5, 7, 10, 15, 20, 30, 40, 60]   # карта зон: варианты «дней подгонки» границ
   map_max_width_mult: 1.5          # на карте ширина после подгонки ≤ max(10 п., 1.5 × исходной) — для широких VA композитов
 
+ib_tail:                           # тейл A и возврат в него (scripts/ib_tail_return.py)
+  min_tail_points: 3.0             # тейл A (single prints под Low B) — от 3 п.: инициатива на открытии
+  min_top_tail_points: 3.0         # тейл сверху (single prints над вторым по высоте High) — от 3 п.
+  n_examples: 10                   # TPO-примеры: заход C / D в тейл
+
 day_context:                       # сегодня против вчера + карта зон (scripts/day_context.py)
   spike_min_ticks: 8               # спайк: последний период (M) вышел за экстремум A–L на ≥ 2 п.
   long_tail_ticks: 20              # хвост ≥ 5 п. — «длинный», короче — «короткий»
