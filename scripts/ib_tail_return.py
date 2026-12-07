@@ -172,7 +172,7 @@ def run(instrument="ES"):
                 shp = y.profile_shape if s == 1 else MIRROR_SHAPE.get(y.profile_shape, y.profile_shape)
                 recs.append(dict(r, date=t.date, side=side, sign=s, prev_shape=shp,
                                  per="до 2025" if t.date < split else "2025–2026"))
-    return pd.DataFrame(recs), n_days, bars, cfg, tick
+    return pd.DataFrame(recs), n_days, bars, cfg, tick, daily
 
 
 def pct(s):
@@ -292,7 +292,7 @@ def shape_section(df, ev, side):
 
 def pick_examples(ev, n):
     """Заход C / D в тейл (значит, обновил Low прошлого периода): разные исходы и стороны, свежие даты."""
-    pool = ev[ev.X.isin([2, 3]) & ~ev.through].sort_values("date", ascending=False)
+    pool = ev[ev.X.isin([2, 3]) & ~ev.through & ev.prev_shape.isin(SHAPE_OK)].sort_values("date", ascending=False)
     want = [(2, True, "новый High", 3), (2, True, "пробой тейла", 3),
             (3, None, "новый High", 2), (3, None, "пробой тейла", 2)]
     out, used = [], set()
@@ -312,23 +312,37 @@ def pick_examples(ev, n):
     return out[:n]
 
 
-def plot_examples(ex, bars, instrument):
+def plot_examples(ex, bars, daily, instrument):
     out = ROOT / "output"
     paths = []
+    days = sorted(bars.date.unique())
+    dl = daily.set_index("date")
     for i, r in enumerate(ex, 1):
         g = bars[bars.date == r.date].sort_values("period")
+        pd_ = days[days.index(r.date) - 1]
+        gp = bars[bars.date == pd_].sort_values("period")
+        y = dl.loc[pd_]
         s, X = int(r.sign), int(r.X)
-        lo, hi = g.low.min() - 2, g.high.max() + 2
-        R = 0.5 if hi - lo <= 45 else (1.0 if hi - lo <= 110 else 1.5)
-        fig, ax = plt.subplots(figsize=(10, max(6.5, (hi - lo) / R * 0.17)))
+        lo, hi = min(g.low.min(), gp.low.min()) - 2, max(g.high.max(), gp.high.max()) + 2
+        R = 0.5 if hi - lo <= 45 else (1.0 if hi - lo <= 110 else (1.5 if hi - lo <= 170 else 2.0))
+        fig, ax = plt.subplots(figsize=(14, max(7.0, (hi - lo) / R * 0.17)))
         fig.patch.set_facecolor(SURFACE)
-        right = draw_prints(ax, g, 0, R, X) + 1
+        w1 = draw_prints(ax, gp, 0, R)
+        x0 = w1 + 4
+        for name, val, col in (("VAH", y.vah, "#eb6834"), ("POC", y.poc, "#6250d6"), ("VAL", y.val, "#1baf7a")):
+            ax.hlines(val, -1, w1 + 1, color=col, lw=1.0, ls="--", zorder=2)
+            ax.text(w1 + 1.3, val, f"{name}", fontsize=8, color=col, va="center")
+        ax.text(w1 / 2, hi, f"{pd_:%d.%m} — вчера, {SHAPE_NAME[r.side][r.prev_shape]}-профиль",
+                ha="center", fontsize=10, color=MUTED, va="bottom")
+        ax.text(x0 + 3, hi, f"{r.date:%d.%m} — открытие: {r.open_cat}", ha="left", fontsize=10,
+                color=INK, va="bottom")
+        right = x0 + draw_prints(ax, g, x0, R, X) + 1
         t_lo, t_hi = sorted((s * r.ibl, s * r.top))
         ext = "High" if s == 1 else "Low"
-        ax.axhspan(t_lo, t_hi, color=TAIL, alpha=0.16, lw=0, zorder=1)
+        ax.fill_between([x0 - 1, right + 12], t_lo, t_hi, color=TAIL, alpha=0.16, lw=0, zorder=1)
         inv, T = s * r.ibl, s * r["T"]
-        ax.hlines(inv, -1, right, color=TAIL, lw=1.4, zorder=2)
-        ax.hlines(T, -1, right, color=MUTED, lw=0.9, ls="--", zorder=2)
+        ax.hlines(inv, x0 - 1, right, color=TAIL, lw=1.4, zorder=2)
+        ax.hlines(T, x0 - 1, right, color=MUTED, lw=0.9, ls="--", zorder=2)
         ax.annotate(f"{'Low' if s == 1 else 'High'} A — инвалидация {inv:.2f}", (right, inv),
                     xytext=(right + 0.6, inv), fontsize=9, color=TAIL, va="center", annotation_clip=False)
         mid = (t_lo + t_hi) / 2
@@ -349,7 +363,7 @@ def plot_examples(ex, bars, instrument):
         ax.set_title(f"{r.date:%d.%m.%Y} · {side}\n{cond}; {res}{when} · строка {R:g} п.",
                      fontsize=10.5, loc="left", color=INK)
         ax.set_xlim(-1.5, right + 13)
-        ax.set_ylim(lo, hi)
+        ax.set_ylim(lo, hi + 2 * R)
         ax.set_xticks([])
         ax.set_facecolor(SURFACE)
         ax.grid(axis="y", color="#ecebe7", lw=0.5)
@@ -370,7 +384,7 @@ def plot_examples(ex, bars, instrument):
 
 def main(instrument="ES"):
     pd.set_option("display.width", 220)
-    df, n_days, bars, cfg, _ = run(instrument)
+    df, n_days, bars, cfg, _, daily = run(instrument)
     c = cfg["ib_tail"]
     out = ROOT / "output"
     out.mkdir(exist_ok=True)
@@ -421,10 +435,11 @@ def main(instrument="ES"):
     for side in ("лонг", "шорт"):
         shape_section(df, ev, side)
     ex = pick_examples(ev, c["n_examples"])
-    paths = plot_examples(ex, bars, instrument)
+    paths = plot_examples(ex, bars, daily, instrument)
     print("\nПримеры TPO:")
     for p, r in zip(paths, ex):
-        print(f"  {p.name}: {r.date:%Y-%m-%d} {r.side}, заход {LETTERS[int(r.X)]}, "
+        print(f"  {p.name}: {r.date:%Y-%m-%d} {r.side}, вчера {SHAPE_NAME[r.side][r.prev_shape]}, "
+              f"{r.open_cat}, заход {LETTERS[int(r.X)]}, "
               f"{'обновил' if r.upd else 'без обновления'}, {r['first']}")
 
 
