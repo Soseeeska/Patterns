@@ -39,11 +39,19 @@ from scripts.stage1_profiles import load_adjusted
 from scripts.top_zones_plot import INK, MUTED, SURFACE
 from tpo.data import ROOT, load_config
 from tpo.day_context import LETTERS, open_location
+from tpo.day_type import classify_days
 
 OPEN_LONG = {"ниже Low": "вне диапазона против", "Low–VAL": "вне value в диапазоне (против)",
              "внутри VA": "внутри value", "VAH–High": "вне value в диапазоне (по ходу)",
              "выше High": "вне диапазона по ходу"}
 TAIL = "#1baf7a"
+# форма вчерашнего профиля в «лонговых» координатах: для шорта b ↔ P
+MIRROR_SHAPE = {"P": "b", "b": "P"}
+SHAPE_OK = ("P", "D")                    # лонг: вчера P или D; шорт (зеркально): b или D
+SHAPE_NAME = {"лонг": {"P": "P", "D": "D", "b": "b", "B": "B (DD)", "thin": "тонкий"},
+              "шорт": {"P": "b", "D": "D", "b": "P", "B": "B (DD)", "thin": "тонкий"}}
+OPEN_ORDER = ["вне диапазона против", "вне value в диапазоне (против)", "внутри value",
+              "вне value в диапазоне (по ходу)", "вне диапазона по ходу"]
 
 
 def top_tail(H, j, min_top):
@@ -63,7 +71,18 @@ def day_record(O, H, L, C, y, tick, min_tail, min_top):
     n = len(H)
     ibl, top = L[0], L[1]
     r = {"tail_pts": top - ibl, "ibl": ibl, "top": top,
-         "open_cat": OPEN_LONG[open_location(O[0], y)], "X": None}
+         "open_cat": OPEN_LONG[open_location(O[0], y)], "X": None,
+         # весь сетап, с C до конца дня: тейл цел, новый High над IB, что раньше
+         "s_tail_ok": bool(L[2:].min() >= ibl), "s_new_high": bool(H[2:].max() > H[:2].max())}
+    s_first = "ни то, ни другое"
+    for j in range(2, n):
+        if L[j] < ibl:
+            s_first = "пробой тейла"
+            break
+        if H[j] > H[:2].max():
+            s_first = "новый High"
+            break
+    r["s_first"] = s_first
     X = next((j for j in range(2, n) if L[j] <= top - tick), None)
     if X is None:
         return r
@@ -127,7 +146,8 @@ def day_record(O, H, L, C, y, tick, min_tail, min_top):
 
 def run(instrument="ES"):
     cfg = load_config(instrument=instrument)
-    bars, daily, _, _, tick = load_adjusted(instrument, cfg)
+    bars, daily, profiles, _, tick = load_adjusted(instrument, cfg)
+    daily = classify_days(daily, profiles, cfg, tick)
     c = cfg["ib_tail"]
     exp = cfg["data"]["expected_periods_per_day"]
     d = daily.sort_values("date").reset_index(drop=True)
@@ -149,7 +169,8 @@ def run(instrument="ES"):
                 args = (-o, -l, -h, -cl, yy)
             r = day_record(*args, tick, c["min_tail_points"], c["min_top_tail_points"])
             if r:
-                recs.append(dict(r, date=t.date, side=side, sign=s,
+                shp = y.profile_shape if s == 1 else MIRROR_SHAPE.get(y.profile_shape, y.profile_shape)
+                recs.append(dict(r, date=t.date, side=side, sign=s, prev_shape=shp,
                                  per="до 2025" if t.date < split else "2025–2026"))
     return pd.DataFrame(recs), n_days, bars, cfg, tick
 
@@ -220,6 +241,53 @@ def invalidation(e):
                      "медиана": f"{e[f'inv_{name}_pnl'].median():+.2f}",
                      "плюсовых %": pct(e[f"inv_{name}_pnl"] > 0)})
     return pd.DataFrame(rows).set_index("стоп")
+
+
+def setup_outcome(g):
+    return pd.Series({"n": len(g), "тейл цел до close %": pct(g.s_tail_ok),
+                      "новый экстр. над IB %": pct(g.s_new_high),
+                      "экстр. раньше пробоя %": pct(g.s_first == "новый High"),
+                      "пробой раньше экстр. %": pct(g.s_first == "пробой тейла"),
+                      "заходили в тейл %": pct(g.X.notna())})
+
+
+def ranked(df, keys, fn, sort_col, title, min_n=8):
+    print(f"\n{title}")
+    t = df.groupby(keys, sort=True, observed=True).apply(fn, include_groups=False)
+    t = t[t.n >= min_n]
+    if len(t):
+        t = t.assign(_k=t[sort_col].astype(float)).sort_values("_k", ascending=False).drop(columns="_k")
+    print(t.to_string() if len(t) else "—")
+
+
+def shape_section(df, ev, side):
+    d = df[df.side == side].copy()
+    names = SHAPE_NAME[side]
+    d["вчера"] = d.prev_shape.map(names)
+    d["open"] = pd.Categorical(d.open_cat, OPEN_ORDER, ordered=True)
+    ok = d[d.prev_shape.isin(SHAPE_OK)]
+    other = d[~d.prev_shape.isin(SHAPE_OK)]
+    want = " / ".join(names[x] for x in SHAPE_OK)
+    print(f"\n================ {side.upper()}: вчера {want} ================")
+    print(f"Сетапов с тейлом A: вчера {want} — {len(ok)}, другие формы — {len(other)}.")
+    base = pd.concat([ok.assign(гр=f"вчера {want}"), other.assign(гр="вчера другая форма")])
+    ranked(base, ["гр"], setup_outcome, "новый экстр. над IB %",
+           "Весь сетап (тейл A ≥ 3 п., B обновил экстремум A): с C до закрытия", 0)
+    ranked(ok, ["вчера"], setup_outcome, "новый экстр. над IB %", "… по форме вчера")
+    ranked(ok, ["open"], setup_outcome, "новый экстр. над IB %", f"… вчера {want}: место открытия")
+    ranked(ok, ["вчера", "open"], setup_outcome, "новый экстр. над IB %", "… форма × место открытия")
+    e = ev[(ev.side == side) & ~ev.through & ev.prev_shape.isin(SHAPE_OK)].copy()
+    e["вчера"] = e.prev_shape.map(names)
+    e["open"] = pd.Categorical(e.open_cat, OPEN_ORDER, ordered=True)
+    e["заход"] = np.where(e.X == 2, "C", "D и позже")
+    ranked(e, ["заход"], outcome, "новый High %", f"Первый заход в тейл (вчера {want}): кто зашёл", 0)
+    ranked(e[e.X == 2], ["open"], outcome, "новый High %", "… заход C: место открытия")
+    ranked(e[e.X == 2], ["вчера"], outcome, "новый High %", "… заход C: форма вчера")
+    ranked(e[e.X > 2], ["open"], outcome, "новый High %", "… заход D и позже: место открытия")
+    ec = e[(e.X == 2) & e.upd]
+    print(f"\nC обновил экстремум и зашёл в тейл, вчера {want}: n = {len(ec)}")
+    if len(ec):
+        print(outcome(ec).to_string())
 
 
 def pick_examples(ev, n):
@@ -348,6 +416,10 @@ def main(instrument="ES"):
         st_table(states(e), ["сверху"], "Все первые заходы в тейл (любой период) → чей тейл сверху на конец периода")
         print("\nИнвалидация после «C обновил High и зашёл в тейл»: вход по open D, выход по стопу или close дня")
         print(invalidation(ec).to_string())
+    print("\n\n################ ВЧЕРАШНИЙ ПРОФИЛЬ × МЕСТО ОТКРЫТИЯ ################")
+    print("Лонг: вчера P или D; шорт: вчера b или D. Строки отсортированы по продолжению.")
+    for side in ("лонг", "шорт"):
+        shape_section(df, ev, side)
     ex = pick_examples(ev, c["n_examples"])
     paths = plot_examples(ex, bars, instrument)
     print("\nПримеры TPO:")
