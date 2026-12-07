@@ -25,6 +25,7 @@
 """
 from __future__ import annotations
 
+import math
 import sys
 
 import matplotlib
@@ -34,7 +35,6 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from scripts.prev_day_rejections_tpo import draw_prints
 from scripts.stage1_profiles import load_adjusted
 from scripts.top_zones_plot import INK, MUTED, SURFACE
 from tpo.data import ROOT, load_config
@@ -362,31 +362,76 @@ def pick_examples(ev, n):
     return out[:n]
 
 
-def plot_examples(ex, bars, daily, instrument):
+def draw_prints_clip(ax, g, x0, R, lo, hi, hl_period=None, color=INK, fs=9.0):
+    """TPO-буквы дня (как draw_prints), строки вне [lo, hi] не рисуются. Возвращает ширину."""
+    filled = {}
+    for b in g.itertuples():
+        for k in range(math.floor(b.low / R), math.floor(b.high / R) + 1):
+            col = filled.get(k, 0)
+            filled[k] = col + 1
+            yk = (k + 0.5) * R
+            if not lo <= yk <= hi:
+                continue
+            hot = hl_period is not None and b.period == hl_period
+            ax.text(x0 + col, yk, LETTERS[b.period], ha="center", va="center", fontsize=fs,
+                    family="monospace", color="#e34948" if hot else color,
+                    fontweight="bold" if hot else "normal", zorder=4)
+    vis = [v for k, v in filled.items() if lo <= (k + 0.5) * R <= hi]
+    return max(vis) if vis else 1
+
+
+def plot_examples(ex, bars, daily, instrument, n_prior=5, lookback=60):
     out = ROOT / "output"
     paths = []
     days = sorted(bars.date.unique())
     dl = daily.set_index("date")
     for i, r in enumerate(ex, 1):
         g = bars[bars.date == r.date].sort_values("period")
-        pd_ = days[days.index(r.date) - 1]
+        k = days.index(r.date)
+        pd_ = days[k - 1]
         gp = bars[bars.date == pd_].sort_values("period")
-        y = dl.loc[pd_]
         s, X = int(r.sign), int(r.X)
         lo, hi = min(g.low.min(), gp.low.min()) - 2, max(g.high.max(), gp.high.max()) + 2
+        # до n_prior ближайших прошлых дней (раньше вчера), чей диапазон пересекается с днём события
+        older = []
+        for dd in reversed(days[max(0, k - 1 - lookback):k - 1]):
+            row = dl.loc[dd]
+            if row.short_day or row.high < g.low.min() or row.low > g.high.max():
+                continue
+            older.append(dd)
+            if len(older) == n_prior:
+                break
+        older = older[::-1]
         R = 0.5 if hi - lo <= 45 else (1.0 if hi - lo <= 110 else (1.5 if hi - lo <= 170 else 2.0))
-        fig, ax = plt.subplots(figsize=(14, max(7.0, (hi - lo) / R * 0.17)))
+        seq = older + [pd_]
+        fig, ax = plt.subplots(figsize=(7 + 3.0 * len(seq), max(7.0, (hi - lo) / R * 0.17)))
         fig.patch.set_facecolor(SURFACE)
-        w1 = draw_prints(ax, gp, 0, R)
-        x0 = w1 + 4
-        for name, val, col in (("VAH", y.vah, "#eb6834"), ("POC", y.poc, "#6250d6"), ("VAL", y.val, "#1baf7a")):
-            ax.hlines(val, -1, w1 + 1, color=col, lw=1.0, ls="--", zorder=2)
-            ax.text(w1 + 1.3, val, f"{name}", fontsize=8, color=col, va="center")
-        ax.text(w1 / 2, hi, f"{pd_:%d.%m} — вчера, {SHAPE_NAME[r.side][r.prev_shape]}-профиль",
-                ha="center", fontsize=10, color=MUTED, va="bottom")
-        ax.text(x0 + 3, hi, f"{r.date:%d.%m} — открытие: {r.open_cat}; тейл {r.func}", ha="left", fontsize=10,
-                color=INK, va="bottom")
-        right = x0 + draw_prints(ax, g, x0, R, X) + 1
+        x = 0.0
+        for n_d, dd in enumerate(seq):
+            yd = dl.loc[dd]
+            w = draw_prints_clip(ax, bars[bars.date == dd].sort_values("period"), x, R, lo, hi,
+                                 color=INK if dd == pd_ else MUTED)
+            for name, val, col in (("VAH", yd.vah, "#eb6834"), ("POC", yd.poc, "#6250d6"), ("VAL", yd.val, "#1baf7a")):
+                if lo <= val <= hi:
+                    ax.hlines(val, x - 0.5, x + w + 0.5, color=col, lw=1.0 if dd == pd_ else 0.8, ls="--", zorder=2)
+                    if dd == pd_:
+                        ax.text(x + w + 0.8, val, name, fontsize=8, color=col, va="center")
+            gap = days.index(seq[n_d + 1]) - days.index(dd) - 1 if n_d + 1 < len(seq) else 0
+            lab = f"{dd:%d.%m}" + (" — вчера" if dd == pd_ else "") + f", {yd.profile_shape}"
+            out_ = ([f"↑ High {yd.high:.2f}"] if yd.high > hi else []) + ([f"↓ Low {yd.low:.2f}"] if yd.low < lo else [])
+            if out_:
+                lab += "\n" + ", ".join(out_)
+            ax.text(x + w / 2, hi + 1.2 * R, lab, ha="center", fontsize=9 if dd != pd_ else 9.5,
+                    color=INK if dd == pd_ else MUTED, va="bottom", linespacing=1.3)
+            x += w + 3
+            if gap:
+                ax.text(x - 1.5, (lo + hi) / 2, f"⋯ {gap} дн.", ha="center", va="center", rotation=90,
+                        fontsize=8, color=MUTED)
+                x += 1
+        x0 = x + 1
+        ax.text(x0 + 3, hi + 1.2 * R, f"{r.date:%d.%m} — открытие: {r.open_cat}; тейл {r.func}", ha="left",
+                fontsize=10, color=INK, va="bottom")
+        right = x0 + draw_prints_clip(ax, g, x0, R, lo, hi, X) + 1
         t_lo, t_hi = sorted((s * r.ibl, s * r.top))
         ext = "High" if s == 1 else "Low"
         ax.fill_between([x0 - 1, right + 12], t_lo, t_hi, color=TAIL, alpha=0.16, lw=0, zorder=1)
@@ -411,9 +456,9 @@ def plot_examples(ex, bars, daily, instrument):
                "ни то, ни другое": f"до конца дня ни нового {ext}, ни пробоя"}[r["first"]]
         when = f" ({LETTERS[int(r.k_first)]})" if r.k_first >= 0 else ""
         ax.set_title(f"{r.date:%d.%m.%Y} · {side}\n{cond}; {res}{when} · строка {R:g} п.",
-                     fontsize=10.5, loc="left", color=INK)
-        ax.set_xlim(-1.5, right + 13)
-        ax.set_ylim(lo, hi + 2 * R)
+                     fontsize=10.5, loc="left", color=INK, pad=34)
+        ax.set_xlim(-1.5, right + 14)
+        ax.set_ylim(lo, hi + 1.0 * R)
         ax.set_xticks([])
         ax.set_facecolor(SURFACE)
         ax.grid(axis="y", color="#ecebe7", lw=0.5)
@@ -422,7 +467,9 @@ def plot_examples(ex, bars, daily, instrument):
             ax.spines[sp].set_visible(False)
         ax.spines["left"].set_color("#c9c8c2")
         fig.text(0.01, 0.005, f"RTH TPO: A = 08:30 … M = 14:30 CT. Красные буквы — период {LETTERS[X]}, "
-                 "зелёная полоса — тейл A, пунктир — экстремум дня на момент захода. Цены back-adjusted (ESZ6).",
+                 "зелёная полоса — тейл A, пунктир — экстремум дня на момент захода. Слева — вчера и до 5 прошлых дней, "
+                 "пересекавшихся по цене с днём события (серые; окно обрезано по цене вчера + сегодня). "
+                 "Цены back-adjusted (ESZ6).",
                  fontsize=8, color=MUTED)
         fig.tight_layout(rect=(0, 0.015, 1, 1))
         path = out / f"{instrument}_ib_tail_tpo_{i}.png"
@@ -488,7 +535,7 @@ def main(instrument="ES"):
     for side in ("лонг", "шорт"):
         shape_section(df, ev, side)
     ex = pick_examples(ev, c["n_examples"])
-    paths = plot_examples(ex, bars, daily, instrument)
+    paths = plot_examples(ex, bars, daily, instrument, c["n_prior_days"], c["prior_lookback_days"])
     print("\nПримеры TPO:")
     for p, r in zip(paths, ex):
         print(f"  {p.name}: {r.date:%Y-%m-%d} {r.side}, вчера {SHAPE_NAME[r.side][r.prev_shape]}, "

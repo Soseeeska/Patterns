@@ -128,6 +128,8 @@ ib_tail:                           # тейл A и возврат в него (s
   min_tail_points: 3.0             # тейл A (single prints под Low B) — от 3 п.: инициатива на открытии
   min_top_tail_points: 3.0         # тейл сверху (single prints над вторым по высоте High) — от 3 п.
   n_examples: 10                   # TPO-примеры: заход C / D в тейл
+  n_prior_days: 5                  # на примере слева — до 5 прошлых дней (раньше вчера), пересекающихся по цене с днём события
+  prior_lookback_days: 60          # искать их не дальше 60 сессий назад
 
 day_context:                       # сегодня против вчера + карта зон (scripts/day_context.py)
   spike_min_ticks: 8               # спайк: последний период (M) вышел за экстремум A–L на ≥ 2 п.
