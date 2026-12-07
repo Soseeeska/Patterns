@@ -64,6 +64,26 @@ def top_tail(H, j, min_top):
     return None, ln
 
 
+def tail_function(a_low, b_close, y):
+    """Что сделал тейл A к концу IB относительно вчера (лонговые координаты):
+    выбил цену из value / из диапазона (close B за VAH / High, тейл начался не выше уровня),
+    весь IB вне диапазона, либо функции нет."""
+    if a_low > y.high:
+        return "весь IB вне диапазона"
+    if b_close > y.high:
+        return "выбил из диапазона"
+    if b_close > y.vah and a_low <= y.vah:
+        return "выбил из value"
+    if b_close > y.vah:
+        return "без функции: уже за value"
+    return "без функции: close B не за value"
+
+
+FUNC_ORDER = ["выбил из диапазона", "выбил из value", "весь IB вне диапазона",
+              "без функции: уже за value", "без функции: close B не за value"]
+FUNC_OK = ("выбил из диапазона", "выбил из value")
+
+
 def day_record(O, H, L, C, y, tick, min_tail, min_top):
     """Сетап и событие для одного направления (цены уже «лонговые»)."""
     if not (H[1] > H[0] and L[1] - L[0] >= min_tail - 1e-9):
@@ -83,6 +103,7 @@ def day_record(O, H, L, C, y, tick, min_tail, min_top):
             s_first = "новый High"
             break
     r["s_first"] = s_first
+    r["func"] = tail_function(L[0], C[1], y)
     X = next((j for j in range(2, n) if L[j] <= top - tick), None)
     if X is None:
         return r
@@ -290,9 +311,38 @@ def shape_section(df, ev, side):
         print(outcome(ec).to_string())
 
 
+def func_section(df, ev, side):
+    d = df[df.side == side].copy()
+    names = SHAPE_NAME[side]
+    want = " / ".join(names[x] for x in SHAPE_OK)
+    d["функция"] = pd.Categorical(d.func, FUNC_ORDER, ordered=True)
+    d["open"] = pd.Categorical(d.open_cat, OPEN_ORDER, ordered=True)
+    d["вчера"] = np.where(d.prev_shape.isin(SHAPE_OK), f"вчера {want}", "вчера другая")
+    lvl = "VAH / High" if side == "лонг" else "VAL / Low"
+    print(f"\n================ {side.upper()}: функция тейла A (close B за {lvl} вчера) ================")
+    ranked(d, ["функция"], setup_outcome, "тейл цел до close %", "Весь сетап: функция тейла", 0)
+    d["есть функция"] = np.where(d.func.isin(FUNC_OK), "выбил из value / диапазона", "нет")
+    ranked(d, ["есть функция", "per"], setup_outcome, "тейл цел до close %", "… устойчивость до 2025 / 2025–2026", 0)
+    f = d[d.func.isin(FUNC_OK)]
+    ranked(f, ["вчера"], setup_outcome, "тейл цел до close %", "Тейл выбил из value / диапазона: форма вчера", 0)
+    ranked(f, ["функция", "вчера"], setup_outcome, "тейл цел до close %", "… функция × форма вчера")
+    ranked(f, ["open"], setup_outcome, "тейл цел до close %", "… место открытия")
+    e = ev[(ev.side == side) & ~ev.through].copy()
+    e["функция"] = pd.Categorical(e.func, FUNC_ORDER, ordered=True)
+    e["заход"] = np.where(e.X == 2, "C", "D и позже")
+    e["вчера"] = np.where(e.prev_shape.isin(SHAPE_OK), f"вчера {want}", "вчера другая")
+    ranked(e, ["функция", "заход"], outcome, "новый High %", "Первый заход в тейл: функция × кто зашёл")
+    fe = e[e.func.isin(FUNC_OK)]
+    ranked(fe, ["заход", "вчера"], outcome, "новый High %", "Тейл выбил из value / диапазона, заход: форма вчера")
+    ec = fe[(fe.X == 2) & fe.upd]
+    print(f"\nТейл выбил из value / диапазона, C обновил экстремум и зашёл в тейл: n = {len(ec)}")
+    if len(ec):
+        print(outcome(ec).to_string())
+
+
 def pick_examples(ev, n):
     """Заход C / D в тейл (значит, обновил Low прошлого периода): разные исходы и стороны, свежие даты."""
-    pool = ev[ev.X.isin([2, 3]) & ~ev.through & ev.prev_shape.isin(SHAPE_OK)].sort_values("date", ascending=False)
+    pool = ev[ev.X.isin([2, 3]) & ~ev.through & ev.func.isin(FUNC_OK)].sort_values("date", ascending=False)
     want = [(2, True, "новый High", 3), (2, True, "пробой тейла", 3),
             (3, None, "новый High", 2), (3, None, "пробой тейла", 2)]
     out, used = [], set()
@@ -334,7 +384,7 @@ def plot_examples(ex, bars, daily, instrument):
             ax.text(w1 + 1.3, val, f"{name}", fontsize=8, color=col, va="center")
         ax.text(w1 / 2, hi, f"{pd_:%d.%m} — вчера, {SHAPE_NAME[r.side][r.prev_shape]}-профиль",
                 ha="center", fontsize=10, color=MUTED, va="bottom")
-        ax.text(x0 + 3, hi, f"{r.date:%d.%m} — открытие: {r.open_cat}", ha="left", fontsize=10,
+        ax.text(x0 + 3, hi, f"{r.date:%d.%m} — открытие: {r.open_cat}; тейл {r.func}", ha="left", fontsize=10,
                 color=INK, va="bottom")
         right = x0 + draw_prints(ax, g, x0, R, X) + 1
         t_lo, t_hi = sorted((s * r.ibl, s * r.top))
@@ -430,6 +480,9 @@ def main(instrument="ES"):
         st_table(states(e), ["сверху"], "Все первые заходы в тейл (любой период) → чей тейл сверху на конец периода")
         print("\nИнвалидация после «C обновил High и зашёл в тейл»: вход по open D, выход по стопу или close дня")
         print(invalidation(ec).to_string())
+    print("\n\n################ ФУНКЦИЯ ТЕЙЛА: ВЫБИЛ ЛИ ЦЕНУ ИЗ VALUE / ДИАПАЗОНА ################")
+    for side in ("лонг", "шорт"):
+        func_section(df, ev, side)
     print("\n\n################ ВЧЕРАШНИЙ ПРОФИЛЬ × МЕСТО ОТКРЫТИЯ ################")
     print("Лонг: вчера P или D; шорт: вчера b или D. Строки отсортированы по продолжению.")
     for side in ("лонг", "шорт"):
@@ -439,7 +492,7 @@ def main(instrument="ES"):
     print("\nПримеры TPO:")
     for p, r in zip(paths, ex):
         print(f"  {p.name}: {r.date:%Y-%m-%d} {r.side}, вчера {SHAPE_NAME[r.side][r.prev_shape]}, "
-              f"{r.open_cat}, заход {LETTERS[int(r.X)]}, "
+              f"{r.open_cat}, {r.func}, заход {LETTERS[int(r.X)]}, "
               f"{'обновил' if r.upd else 'без обновления'}, {r['first']}")
 
 
